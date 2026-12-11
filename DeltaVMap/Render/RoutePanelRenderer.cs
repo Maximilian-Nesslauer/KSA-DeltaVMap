@@ -106,7 +106,7 @@ internal sealed class RoutePanelRenderer
     {
         float spacing = ImGui.GetStyle().ItemSpacing.Y;
         int lines = (marginPercent > 0 ? 2 : 1) + (missionLine ? 1 : 0)
-            + (StockEstimateLine.Enabled ? StockEstimateLine.LineCount : 0);
+            + (MissionSection.ShowStockEstimate ? StockEstimateLine.LineCount : 0);
         return spacing + (1f + spacing) + lines * ImGui.GetTextLineHeightWithSpacing() + BarRowHeight() + spacing;
     }
 
@@ -187,7 +187,8 @@ internal sealed class RoutePanelRenderer
         return new PanelResult(changed, rebuild);
     }
 
-    // The headline total, the margin note and the vehicle bar. It draws nothing when HasFooter
+    // The headline total, the margin note, the Mission Planner estimate, the vehicle bar and the
+    // probe power line. It draws nothing when HasFooter
     // is false, so a route that went away while the body was drawn leaves an empty footer for
     // one frame instead of stale figures.
     public void DrawFooter(RouteOptions options, ViewOptions view, RouteSummary? summary,
@@ -202,17 +203,11 @@ internal sealed class RoutePanelRenderer
         ImGui.Text(_headline.Headline);
         if (_headline.MarginLine.Length > 0)
             ImGui.TextDisabled(_marginLineFormat);
-        if (StockEstimateLine.Enabled)
+        if (MissionSection.ShowStockEstimate)
             StockEstimateLine.Draw(summary, options, leg);
         DrawVehicleBar(_headline.Needed, availableDv);
         if (mission is { HasFooterLine: true })
             mission.DrawFooterLine();
-    }
-
-    // The place of the Mission Planner estimate line, right under the route total. It draws
-    // nothing yet.
-    private void DrawStockEstimateLine()
-    {
     }
 
     // A section header in the console look of the rest of the panel. It draws the title and a

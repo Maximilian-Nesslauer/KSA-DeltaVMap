@@ -15,8 +15,6 @@ namespace DeltaVMap.Render;
 // orbit or where the vessel is, and an end in low orbit, on the surface or at a flyby.
 internal static class StockEstimateLine
 {
-    internal const bool Enabled = true;
-
     // The step a cruise speed is rounded to, in fractions of c, so the speed that follows the
     // budget does not recompute the estimate for a change no shown digit reflects.
     private const double CruiseKeyStep = 1e-6;
