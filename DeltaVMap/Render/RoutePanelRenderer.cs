@@ -27,8 +27,9 @@ internal readonly struct PanelResult
 // the route toggles and the view section, each under a header that opens and closes, then the
 // per-segment breakdown, the interstellar leg when the route has one, the detail totals, for
 // an interstellar route its verdict and fuel estimate, the mission block (MissionSection) and
-// last the stock planner button. The footer holds the headline total, the vehicle dV bar and
-// the probe power line, and the window pins it below the body so the
+// last the stock planner button. The footer holds the headline total, the stock Mission
+// Planner's estimate for the route (StockEstimateLine), the vehicle dV bar and the probe power
+// line, and the window pins it below the body so the
 // answer stays in view whatever is open above it. Plain ImGui widgets carry the text; the
 // colored bar is drawn with DrawList primitives so its green/yellow/red is exact and
 // independent of the binding's styling helpers.
@@ -104,7 +105,8 @@ internal sealed class RoutePanelRenderer
     public static float FooterHeight(int marginPercent, bool missionLine)
     {
         float spacing = ImGui.GetStyle().ItemSpacing.Y;
-        int lines = (marginPercent > 0 ? 2 : 1) + (missionLine ? 1 : 0);
+        int lines = (marginPercent > 0 ? 2 : 1) + (missionLine ? 1 : 0)
+            + (StockEstimateLine.Enabled ? StockEstimateLine.LineCount : 0);
         return spacing + (1f + spacing) + lines * ImGui.GetTextLineHeightWithSpacing() + BarRowHeight() + spacing;
     }
 
@@ -200,8 +202,8 @@ internal sealed class RoutePanelRenderer
         ImGui.Text(_headline.Headline);
         if (_headline.MarginLine.Length > 0)
             ImGui.TextDisabled(_marginLineFormat);
-        if (MissionSection.ShowStockEstimate)
-            DrawStockEstimateLine();
+        if (StockEstimateLine.Enabled)
+            StockEstimateLine.Draw(summary, options, leg);
         DrawVehicleBar(_headline.Needed, availableDv);
         if (mission is { HasFooterLine: true })
             mission.DrawFooterLine();

@@ -92,6 +92,8 @@ public sealed class Mod
         // Drops the cached part tree and its private analyzer so a reload cannot keep a stale
         // vehicle alive through this mod.
         StagedDv.Reset();
+        StockEstimate.Reset();
+        StockEstimateLine.Reset();
         ProbePower.Reset();
         LogHelper.Reset();
 #if DEBUG

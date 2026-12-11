@@ -43,7 +43,9 @@ internal static class StagedDv
     // cannot move a delta-v readout.
     private const double PropellantEpsilonKg = 0.05;
 
-    private const DerivedData RecomputeInputs =
+    // The derived data a SequencePerformanceList pass builds, which the Mission Planner estimate
+    // waits for as well.
+    internal const DerivedData RecomputeInputs =
         DerivedData.SubstanceStores | DerivedData.SolidMotorStacks | DerivedData.Sequences;
 
     private static PartTree? _tree;

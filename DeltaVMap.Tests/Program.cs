@@ -144,6 +144,7 @@ failures += RunSceneChecks(outDir);
 failures += RunFormatChecks();
 failures += RunRouteTotalsChecks();
 failures += RunMissionChecks();
+failures += RunStockEstimateChecks();
 failures += RunEdgeGeometryChecks();
 failures += RunWrapConfigChecks();
 failures += RunWrapGates();
@@ -1814,6 +1815,39 @@ static double ToOrbitAngleLocal(double inRadians)
     if (num > Math.PI)
         return num - 2.0 * Math.PI;
     return num;
+}
+
+// The Mission Planner inputs mirrored from the private VehicleMissionPlannerWindow.FillStages,
+// Share and FindFrontalArea, and the estimate line: the exhaust speed is Isp times standard
+// gravity, the ratings of a sequence start with its vacuum rating, a share falls back to 1 without
+// a vacuum figure, and the shortfall line shows only from a rounded meter per second.
+static int RunStockEstimateChecks()
+{
+    int fails = 0;
+    Console.WriteLine();
+    Console.WriteLine("[stock-estimate] mirrored planner inputs and the estimate line");
+
+    fails += Approx("exhaust speed of 300 s", StockEstimateMath.ExhaustSpeed(300f), 2941.995, 1e-12);
+    fails += Approx("frontal area of a 2 m by 4 m box", StockEstimateMath.FrontalArea(-1.0, 1.0, -2.0, 2.0), 2.0 * Math.PI, 1e-12);
+    fails += Check("no frontal area without depth", StockEstimateMath.FrontalArea(1.0, 1.0, -2.0, 2.0) == 0.0);
+    fails += Check("no frontal area for an empty box", StockEstimateMath.FrontalArea(0.0, -1.0, 0.0, -1.0) == 0.0);
+    fails += Approx("share of a rated figure", StockEstimateMath.Share(80f, 100f), 0.8, 1e-7);
+    fails += Check("share without a vacuum figure is 1", StockEstimateMath.Share(50f, 0f) == 1.0);
+
+    // Two pressures: each sequence holds three ratings, vacuum first.
+    fails += Check("vacuum rating of sequence 0", StockEstimateMath.VacuumRatingIndex(0, 2) == 0);
+    fails += Check("vacuum rating of sequence 2", StockEstimateMath.VacuumRatingIndex(2, 2) == 6);
+    fails += Check("second pressure of sequence 1", StockEstimateMath.PressureRatingIndex(1, 1, 2) == 5);
+    fails += Check("first pressure without pressures is the next sequence", StockEstimateMath.PressureRatingIndex(0, 0, 0) == 1);
+
+    fails += Check("estimate line", StockEstimateMath.NeededLine(9412.4) == "MISSION PLANNER ESTIMATE ~9,412 M/S");
+    fails += Check("short line", StockEstimateMath.ShortLine(1234.6) == "SHORT BY ~1,235 M/S");
+    fails += Check("no short line for a rounding rest", !StockEstimateMath.ShowsShort(0.49));
+    fails += Check("short line from half a meter per second", StockEstimateMath.ShowsShort(0.5));
+    fails += Check("no short line for NaN", !StockEstimateMath.ShowsShort(double.NaN));
+
+    Console.WriteLine(fails == 0 ? "  stock-estimate: OK" : $"  stock-estimate: {fails} FAIL");
+    return fails;
 }
 
 static int Approx(string name, double actual, double expected, double relTolerance)

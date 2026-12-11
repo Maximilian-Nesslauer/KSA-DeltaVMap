@@ -62,6 +62,9 @@
     <Compile Include="..\DeltaVMap\Mission\MissionRoutes.cs" />
     <Compile Include="..\DeltaVMap\Mission\MissionText.cs" />
     <Compile Include="..\DeltaVMap\Mission\PowerMath.cs" />
+    <!-- The mirrored Mission Planner inputs and the estimate line text are pure, so the harness
+         locks the rating layout, the frontal area and the line strings. -->
+    <Compile Include="..\DeltaVMap\Mission\StockEstimateMath.cs" />
   </ItemGroup>
 
 </Project>
