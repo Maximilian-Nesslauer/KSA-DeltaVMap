@@ -303,7 +303,7 @@ internal sealed class MissionSection
             else
             {
                 Astronomical target = summary.Target.Body;
-                MissionWrite write = MissionRoutes.PlanFor(target.Id, offer.StartId, _end, options.ShowReturnTrip, _interstellar, _cruiseC);
+                MissionWrite write = MissionRoutes.PlanFor(target.Id, offer.StartId, offer.HomeId, _end, options.ShowReturnTrip, _interstellar, _cruiseC);
                 bool lowOrbit = write.Destination == MissionGoal.LowOrbit;
                 int tip = WriteTooltipIndex(offer.InEditor, offer.FromHere, lowOrbit);
                 if (offer.CanReplace)

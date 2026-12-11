@@ -2037,22 +2037,24 @@ static int RunMissionChecks()
     fails += Check("another body is not the mission route", !MissionRoutes.IsMissionRoute(landGoal, RouteEnd.Surface, "Mars", RouteEnd.Surface, true));
     fails += Check("no goal is no mission route", !MissionRoutes.IsMissionRoute(null, null, "Luna", RouteEnd.Surface, true));
 
-    fails += Check("the start body writes low orbit",
-        MissionRoutes.PlanFor("Earth", "Earth", RouteEnd.Surface, true, false, 0.1) == new MissionWrite(MissionGoal.LowOrbit, "", RouteArrival.Orbit, true, null));
+    fails += Check("the start body at home writes low orbit",
+        MissionRoutes.PlanFor("Earth", "Earth", "Earth", RouteEnd.Surface, true, false, 0.1) == new MissionWrite(MissionGoal.LowOrbit, "", RouteArrival.Orbit, true, null));
+    fails += Check("a start body away from home is a destination",
+        MissionRoutes.PlanFor("Luna", "Luna", "Earth", RouteEnd.Surface, true, false, 0.1) == new MissionWrite(MissionGoal.Body, "Luna", RouteArrival.Land, true, null));
     fails += Check("an in-system route writes no cruise speed",
-        MissionRoutes.PlanFor("Luna", "Earth", RouteEnd.Surface, false, false, 0.3) == new MissionWrite(MissionGoal.Body, "Luna", RouteArrival.Land, false, null));
-    fails += Check("a flyby route writes a flyby", MissionRoutes.PlanFor("Luna", "Earth", RouteEnd.Flyby, true, false, 0.1).Arrival == RouteArrival.Flyby);
-    fails += Check("a slow cruise is clamped up", MissionRoutes.PlanFor("Star", "Earth", RouteEnd.Orbit, true, true, 1e-6).CruiseSpeedC == MissionRoutes.MinCruiseSpeedC);
-    fails += Check("a fast cruise is clamped down", MissionRoutes.PlanFor("Star", "Earth", RouteEnd.Orbit, true, true, 0.99).CruiseSpeedC == MissionRoutes.MaxCruiseSpeedC);
-    fails += Check("a NaN cruise keeps the plan's cruise speed", MissionRoutes.PlanFor("Star", "Earth", RouteEnd.Orbit, true, true, double.NaN).CruiseSpeedC == null);
-    fails += Check("without a start body every target is a body", MissionRoutes.PlanFor("Earth", null, RouteEnd.Orbit, true, false, 0.1).Destination == MissionGoal.Body);
+        MissionRoutes.PlanFor("Luna", "Earth", "Earth", RouteEnd.Surface, false, false, 0.3) == new MissionWrite(MissionGoal.Body, "Luna", RouteArrival.Land, false, null));
+    fails += Check("a flyby route writes a flyby", MissionRoutes.PlanFor("Luna", "Earth", "Earth", RouteEnd.Flyby, true, false, 0.1).Arrival == RouteArrival.Flyby);
+    fails += Check("a slow cruise is clamped up", MissionRoutes.PlanFor("Star", "Earth", "Earth", RouteEnd.Orbit, true, true, 1e-6).CruiseSpeedC == MissionRoutes.MinCruiseSpeedC);
+    fails += Check("a fast cruise is clamped down", MissionRoutes.PlanFor("Star", "Earth", "Earth", RouteEnd.Orbit, true, true, 0.99).CruiseSpeedC == MissionRoutes.MaxCruiseSpeedC);
+    fails += Check("a NaN cruise keeps the plan's cruise speed", MissionRoutes.PlanFor("Star", "Earth", "Earth", RouteEnd.Orbit, true, true, double.NaN).CruiseSpeedC == null);
+    fails += Check("without a start body every target is a body", MissionRoutes.PlanFor("Earth", null, "Earth", RouteEnd.Orbit, true, false, 0.1).Destination == MissionGoal.Body);
     fails += Check("the arrival follows the route end",
         MissionRoutes.ArrivalOf(RouteEnd.Surface) == RouteArrival.Land && MissionRoutes.ArrivalOf(RouteEnd.Flyby) == RouteArrival.Flyby
         && MissionRoutes.ArrivalOf(RouteEnd.Orbit) == RouteArrival.Orbit);
 
     fails += Check("REPLACE MISSION is offered without a plan and for a plan that is not edited",
         PlannerHandoffRules.CanReplace(false, false) && PlannerHandoffRules.CanReplace(true, false) && !PlannerHandoffRules.CanReplace(true, true));
-    fails += Check("ADD AS STOP needs a plan that goes somewhere and a target other than the start",
+    fails += Check("ADD AS STOP needs a plan that goes somewhere and a target other than LOW ORBIT",
         PlannerHandoffRules.CanAddStop(true, true, false)
         && !PlannerHandoffRules.CanAddStop(false, true, false)
         && !PlannerHandoffRules.CanAddStop(true, false, false)
@@ -2192,6 +2194,29 @@ static int RunMissionStepChecks()
     fails += Check("steps: low orbit from Luna orbit returns to Earth",
         Next(lowOrbitHere, start: "Luna") == new MissionStepGoal(StepGoalKind.LowOrbit, "Luna", RouteEnd.Orbit, true, 0, 0)
         && Next(Done(lowOrbitHere, 2), start: "Luna").Kind == StepGoalKind.WayHome);
+    // A quick plan to the start body away from home (VehicleMissionSteps.WriteQuickPlan adds no
+    // Transfer to it): from Luna orbit, and arriving at Luna.
+    List<MissionStepView> landAtStart = Steps((Land, "Luna"), (Stay, "Luna"), (Launch, "Luna"), (Transfer, "Earth"), (Land, "Earth"));
+    List<MissionStepView> landArriving = Steps((Capture, "Luna"), (Land, "Luna"), (Stay, "Luna"));
+    fails += Check("steps: a landing at the start body away from home is its first stop",
+        Next(landAtStart, start: "Luna") == new MissionStepGoal(StepGoalKind.Stop, "Luna", RouteEnd.Surface, true, 1, 1)
+        && Next(landArriving, start: "Luna") == new MissionStepGoal(StepGoalKind.Stop, "Luna", RouteEnd.Surface, false, 1, 1)
+        && Next(Done(landArriving, 1), start: "Luna").End == RouteEnd.Surface);
+    fails += Check("steps: after the landing at the start body a return goes home and a one-way plan keeps the stop",
+        Next(Done(landAtStart, 1), start: "Luna") == new MissionStepGoal(StepGoalKind.WayHome, "Earth", RouteEnd.Orbit, false, 0, 1)
+        && Next(Done(landArriving, 2), start: "Luna") == new MissionStepGoal(StepGoalKind.Stop, "Luna", RouteEnd.Surface, false, 1, 1));
+    fails += Check("steps: a flyby of the start body while arriving is its first stop",
+        Next(Steps((Flyby, "Luna"), (Transfer, "Earth"), (Land, "Earth")), start: "Luna")
+        == new MissionStepGoal(StepGoalKind.Stop, "Luna", RouteEnd.Flyby, true, 1, 1));
+    // A parking orbit before an outbound Transfer, which stock marks finished only when the
+    // Transfer finishes.
+    List<MissionStepView> parking = Steps((Launch, "Earth"), (Stay, "Earth"), (Transfer, "Mars"), (Capture, "Mars"), (Stay, "Mars"),
+        (Transfer, "Earth"), (Land, "Earth"));
+    fails += Check("steps: a parking stay before an outbound Transfer does not hide the stop",
+        Next(parking) == new MissionStepGoal(StepGoalKind.Stop, "Mars", RouteEnd.Orbit, true, 1, 1)
+        && Next(Done(parking, 1)) == new MissionStepGoal(StepGoalKind.Stop, "Mars", RouteEnd.Orbit, true, 1, 1)
+        && Next(Steps((Launch, "Earth"), (Stay, "Earth"), (Transfer, "Mars"))).Kind == StepGoalKind.Stop);
+
     List<MissionStepView> elsewhere = Steps((Launch, "Earth"), (Transfer, "Luna"), (Capture, "Luna"), (Stay, "Luna"), (Transfer, "Mars"), (Land, "Mars"));
     fails += Check("steps: a trip home to another return body",
         Next(Done(elsewhere, 3), ret: "Mars").Kind == StepGoalKind.WayHome

@@ -29,10 +29,10 @@ internal readonly struct PanelResult
 // an interstellar route its verdict and fuel estimate, the mission block (MissionSection) and
 // last the stock planner button. The footer holds the headline total, the stock Mission
 // Planner's estimate for the route (StockEstimateLine), the vehicle dV bar and the probe power
-// line, and the window pins it below the body so the
-// answer stays in view whatever is open above it. Plain ImGui widgets carry the text; the
-// colored bar is drawn with DrawList primitives so its green/yellow/red is exact and
-// independent of the binding's styling helpers.
+// line, and the window pins it below the body so the answer stays in view whatever is open
+// above it. Plain ImGui widgets carry the text; the colored bar is drawn with DrawList
+// primitives so its green/yellow/red is exact and independent of the binding's styling
+// helpers.
 //
 // Every dV figure is shown with a leading "~": the whole map is a closed-form patched-conic
 // estimate, so no number is exact and saying so up front is more honest than implying
@@ -188,9 +188,8 @@ internal sealed class RoutePanelRenderer
     }
 
     // The headline total, the margin note, the Mission Planner estimate, the vehicle bar and the
-    // probe power line. It draws nothing when HasFooter
-    // is false, so a route that went away while the body was drawn leaves an empty footer for
-    // one frame instead of stale figures.
+    // probe power line. It draws nothing when HasFooter is false, so a route that went away
+    // while the body was drawn leaves an empty footer for one frame instead of stale figures.
     public void DrawFooter(RouteOptions options, ViewOptions view, RouteSummary? summary,
         InterstellarSection? section, double? availableDv, MissionSection? mission)
     {

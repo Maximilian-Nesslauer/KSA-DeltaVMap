@@ -37,19 +37,23 @@ internal readonly record struct EstimateRoute(
 // The planner pass runs on a private SequencePerformanceList, never the craft's shared one, and it
 // calls PartTree.EnsureDerived like the staged readout, so a flight read waits behind DerivedGate
 // for the same reason (see StagedDv). Get runs on the draw path and recomputes only when the route
-// changes, or at most once per interval when the staged state of the craft (StagedDv.Revision)
-// moves, as it does throughout a burn.
+// changes, or at most once per interval when the staged state of the craft (StagedDv.Revision) or
+// the class of a vessel start moves, as the staged state does throughout a burn.
 internal static class StockEstimate
 {
     private const double RecomputeIntervalSeconds = 1.0;
 
+    // VesselStart is how stock classifies the vessel for a route from the vessel and default
+    // otherwise. It is part of the key because it changes on a coast without a burn, for example
+    // from arriving to leaving after the periapsis of an open orbit (VehicleMissionStarts.Classify).
     private readonly record struct CacheKey(
         EstimateRoute Route,
         object Tree,
         bool InEditor,
         double LaunchLatitude,
         int MarginPercent,
-        int Revision);
+        int Revision,
+        VehicleMissionSnapshot VesselStart);
 
     private static object? _analyzerTree;
     private static SequencePerformanceList? _analyzer;
@@ -90,8 +94,11 @@ internal static class StockEstimate
 
             VehicleEditor? editor = Program.Editor;
             double latitude = editor != null && route.Origin is IParentBody origin ? editor.FindLaunchLatitude(origin).Value() : 0.0;
+            VehicleMissionSnapshot vesselStart = route.Start == EstimateStart.Vessel && vehicle != null
+                ? VehicleMissionStarts.Classify(VehicleMissionStarts.ReadFix(vehicle, Universe.GetElapsedTime()))
+                : default;
             var key = new CacheKey(route, tree, editor != null, latitude,
-                GameSettings.Current.Simulation.VehicleMissionDeltaVMargin, StagedDv.Revision);
+                GameSettings.Current.Simulation.VehicleMissionDeltaVMargin, StagedDv.Revision, vesselStart);
             if (_key == key)
                 return _figure;
 

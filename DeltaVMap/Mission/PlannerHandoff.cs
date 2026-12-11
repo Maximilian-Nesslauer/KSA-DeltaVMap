@@ -7,15 +7,17 @@ namespace DeltaVMap.Mission;
 internal enum HandoffAction : byte { Replace, AddStop, TogglePlanner }
 
 // What the mission block offers for the selected route. Refusal says why a stock plan cannot take
-// the route, or why the plan cannot start where the vessel is now. Start is the start body the
+// the route, or why the plan cannot start where the vessel is now. StartId is the start body the
 // write gives the plan: where the vessel is now when FromHere is set, else the plan's own start.
+// HomeId is the plan's home (VehicleMissionSteps.FindHome), the system's home body without a plan.
 internal readonly record struct HandoffOffer(
     string? Refusal,
     bool CanReplace,
     bool CanAddStop,
     bool FromHere,
     bool InEditor,
-    string? StartId);
+    string? StartId,
+    string? HomeId);
 
 // One hand-off the panel asked for. Plan holds the quick-plan fields of REPLACE MISSION; ADD AS
 // STOP reads its body and arrival.
@@ -34,20 +36,29 @@ internal static class PlannerHandoff
     private const string NotInOrbitText = "THE VESSEL'S ORBIT DIPS INTO THE AIR OR THE GROUND, PLAN FROM HERE ONCE IT IS IN A STABLE ORBIT OR LANDED";
 
     // Why a stock mission cannot name a route to target that ends at end, or null when it can.
-    // The accepted set is the one VehicleMissionPicker offers: the start body only as its LOW ORBIT
-    // mission, because VehicleMissionPicker.DrawBodyOptions skips it among the bodies, every star
-    // except the root of the start's system, and every other body on a bound orbit; never a
-    // barycenter, a root that is no star, or a vessel.
-    internal static string? RefusalFor(Astronomical target, RouteEnd end, IParentBody? start)
+    // The accepted set is the one VehicleMissionPicker offers, which lists every body below the
+    // root of the plan's home except the home itself (DrawDestinationOptions hides FindHome): the
+    // home only as the LOW ORBIT mission, and only while the plan starts there, because LOW ORBIT
+    // stays at the start body; the start body away from home as a landing or an orbit, because a
+    // quick plan to the start body has no flyby (VehicleMissionSteps.WriteQuickPlan); every star
+    // except that root, and every other body on a bound orbit; never a barycenter, a root that is
+    // no star, or a vessel.
+    internal static string? RefusalFor(Astronomical target, RouteEnd end, IParentBody? start, IParentBody? home)
     {
-        if (start != null && ReferenceEquals(target, start))
-            return end == RouteEnd.Orbit ? null : "A STOCK MISSION TO ITS START BODY IS LOW ORBIT ONLY";
+        if (home != null && ReferenceEquals(target, home))
+        {
+            if (start == null || ReferenceEquals(start, home))
+                return end == RouteEnd.Orbit ? null : "A STOCK MISSION TO ITS START BODY IS LOW ORBIT ONLY";
+            return "STOCK MISSIONS DO NOT LIST THEIR HOME BODY, A RETURN TRIP GOES THERE";
+        }
+        if (start != null && ReferenceEquals(target, start) && end == RouteEnd.Flyby)
+            return "A STOCK MISSION CANNOT FLY BY ITS START BODY";
         switch (target)
         {
             case Vehicle:
                 return "A VESSEL CANNOT BE A MISSION DESTINATION";
             case StellarBody:
-                return start != null && ReferenceEquals(target, RootOf(start)) ? "STOCK MISSIONS CANNOT TARGET THE HOME STAR" : null;
+                return home != null && ReferenceEquals(target, RootOf(home)) ? "STOCK MISSIONS CANNOT TARGET THE HOME STAR" : null;
             case Celestial celestial:
                 if (celestial.Orbit == null)
                     return "STOCK MISSIONS CANNOT TARGET THIS BODY";
@@ -79,7 +90,7 @@ internal static class PlannerHandoff
         if (fromHere)
         {
             if (host.Vehicle is not { } vehicle)
-                return new HandoffOffer("NO VESSEL TO PLAN FROM", false, false, true, host.InEditor, null);
+                return new HandoffOffer("NO VESSEL TO PLAN FROM", false, false, true, host.InEditor, null, null);
             VehicleMissionFix fix = VehicleMissionStarts.ReadFix(vehicle, Universe.GetElapsedTime());
             VehicleMissionSnapshot snapshot = VehicleMissionStarts.Classify(in fix);
             string? notHere = snapshot.Status switch
@@ -89,7 +100,7 @@ internal static class PlannerHandoff
                 _ => null,
             };
             if (notHere != null)
-                return new HandoffOffer(notHere, false, false, true, host.InEditor, null);
+                return new HandoffOffer(notHere, false, false, true, host.InEditor, null, null);
             start = fix.Body;
         }
         else
@@ -97,15 +108,18 @@ internal static class PlannerHandoff
             start = MissionReader.StartBody(host.Tree);
         }
 
+        // The home the write plans with, which a start from here keeps (VehicleMissionStarts.PlanFromHere).
+        IParentBody? home = plan != null ? VehicleMissionSteps.FindHome(plan) : MissionReader.HomeBody();
         bool goesSomewhere = plan != null && (plan.Steps.Count > 0 || plan.Custom || plan.Destination != VehicleMissionDestination.None);
-        bool targetIsStart = start != null && ReferenceEquals(target, start);
+        bool lowOrbit = start != null && ReferenceEquals(target, start) && ReferenceEquals(target, home);
         return new HandoffOffer(
-            RefusalFor(target, end, start),
+            RefusalFor(target, end, start, home),
             PlannerHandoffRules.CanReplace(hasPlan, edited),
-            PlannerHandoffRules.CanAddStop(hasPlan, goesSomewhere, targetIsStart),
+            PlannerHandoffRules.CanAddStop(hasPlan, goesSomewhere, lowOrbit),
             fromHere,
             host.InEditor,
-            start?.Id);
+            start?.Id,
+            home?.Id);
     }
 
     // Runs a hand-off: the plan write, then the planner window. True when it wrote the plan.

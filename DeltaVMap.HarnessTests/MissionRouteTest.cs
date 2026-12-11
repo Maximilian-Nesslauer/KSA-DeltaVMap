@@ -179,7 +179,7 @@ public sealed class MissionRouteTest : IHarnessTest
     {
         var views = new List<MissionStepView>(plan.Steps.Count);
         foreach (VehicleMissionStep step in plan.Steps)
-            views.Add(new MissionStepView((MissionStepKind)(byte)step.Kind, step.Body, step.DoneAt.HasValue, step.Aerobrake));
+            views.Add(new MissionStepView((MissionStepKind)(byte)step.Kind, step.Body, step.DoneAt.HasValue));
         return views;
     }
 

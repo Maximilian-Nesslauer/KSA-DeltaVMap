@@ -85,7 +85,7 @@ internal static class MissionReader
             for (int i = 0; i < steps.Count; i++)
             {
                 VehicleMissionStep step = steps[i];
-                _steps.Add(new MissionStepView((MissionStepKind)(byte)step.Kind, step.Body ?? "", step.DoneAt.HasValue, step.Aerobrake));
+                _steps.Add(new MissionStepView((MissionStepKind)(byte)step.Kind, step.Body ?? "", step.DoneAt.HasValue));
             }
             string startId = VehicleMissionSteps.FindStartId(mission, home);
             string returnId = VehicleMissionSteps.FindReturnId(mission, home);
@@ -105,9 +105,8 @@ internal static class MissionReader
 
     internal static IParentBody? HomeBody() => Universe.CurrentSystem?.HomeBody;
 
-    // The body a stock LOW ORBIT mission of tree's plan orbits and the body the stock mission picker
-    // hides among the destinations: the plan's start (VehicleMissionSteps.FindStartId), else the
-    // plan's home (FindHome, which the editor's launch window sets to the launch body), else the
+    // The body a stock LOW ORBIT mission of tree's plan orbits: the plan's start
+    // (VehicleMissionSteps.FindStartId), else the plan's home (FindHome, which the editor's launch window sets to the launch body), else the
     // system's home body when the craft has no plan.
     internal static IParentBody? StartBody(PartTree? tree)
     {

@@ -17,7 +17,7 @@ internal enum MissionStepKind : byte { Launch, Transfer, Capture, Land, Stay, Fl
 
 // One step of a stock mission plan (KSA.VehicleMissionStep), free of game types. Done is true when
 // stock has recorded the step as finished (VehicleMissionStep.DoneAt).
-internal readonly record struct MissionStepView(MissionStepKind Kind, string BodyId, bool Done, bool Aerobrake = false);
+internal readonly record struct MissionStepView(MissionStepKind Kind, string BodyId, bool Done);
 
 internal enum StepGoalKind : byte { None, Stop, WayHome, LowOrbit, Completed }
 
@@ -114,50 +114,63 @@ internal static class MissionSteps
         return last;
     }
 
-    // The next goal of a plan. The steps before the first Transfer are the start: an unfinished Stay
-    // at the start body there is the LOW ORBIT goal. After that each Transfer opens a visit that
-    // runs to the next Transfer, and the first visit with an unfinished Transfer, Capture, Land or
-    // Flyby is the goal, because a Stay or a Launch does not reach a body. That visit is the way
-    // home when it is the trip home. When every visit is finished, a plan that ended with its
-    // landing at the return body is completed, and otherwise its last stop stays the goal, as a
-    // one-way mission keeps its destination. A plan with neither, such as a Custom plan, has no
-    // goal.
+    // The next goal of a plan. The steps before the first Transfer are the start. A landing or a
+    // flyby at the start body there is a visit of the start body, which a quick plan to the start
+    // body writes (VehicleMissionSteps.WriteQuickPlan adds no Transfer then), and it is the first
+    // stop. Without such a visit, an unfinished Stay at the start body is the LOW ORBIT goal, but
+    // only when no outbound Transfer follows, because stock marks a parking Stay finished only
+    // with the next step that finishes (VehicleMissionProgress.RecordStep), which for a parking
+    // Stay is the Transfer when the vessel reaches the next body. After the start each Transfer opens a visit that runs to the next
+    // Transfer, and the first visit with an unfinished Transfer, Capture, Land or Flyby is the
+    // goal, because a Stay or a Launch does not reach a body. That visit is the way home when it
+    // is the trip home. When every visit is finished, a plan that ended with its landing at the
+    // return body is completed, and otherwise its last stop stays the goal, as a one-way mission
+    // keeps its destination. A plan with neither, such as a Custom plan, has no goal.
     public static MissionStepGoal NextGoal(IReadOnlyList<MissionStepView> steps, string startId, string returnId)
     {
         int homeTrip = FindHomeTrip(steps, returnId, startId);
         int firstTransfer = FindVisitEnd(steps, -1);
-        int stopCount = 0;
+        int startArrival = FindStartArrival(steps, firstTransfer, startId, returnId);
+        int stopCount = startArrival >= 0 ? 1 : 0;
         for (int i = firstTransfer; i < steps.Count; i = FindVisitEnd(steps, i))
         {
             if (i != homeTrip)
                 stopCount++;
         }
 
-        for (int i = 0; i < firstTransfer; i++)
+        int stop = 0;
+        MissionStepGoal lastStop = default;
+        if (startArrival >= 0)
         {
-            MissionStepView step = steps[i];
-            if (step.Kind == MissionStepKind.Stay && !step.Done && string.Equals(step.BodyId, startId, StringComparison.Ordinal))
-                return new MissionStepGoal(StepGoalKind.LowOrbit, startId, RouteEnd.Orbit, ReturnsAfter(steps, i, homeTrip, returnId), 0, stopCount);
+            stop = 1;
+            RouteEnd startEnd = steps[startArrival].Kind == MissionStepKind.Land ? RouteEnd.Surface : RouteEnd.Flyby;
+            lastStop = new MissionStepGoal(StepGoalKind.Stop, startId, startEnd, firstTransfer == homeTrip, stop, stopCount);
+            if (!steps[startArrival].Done)
+                return lastStop;
+        }
+        else if (firstTransfer == homeTrip || firstTransfer == steps.Count)
+        {
+            for (int i = 0; i < firstTransfer; i++)
+            {
+                MissionStepView step = steps[i];
+                if (step.Kind == MissionStepKind.Stay && !step.Done && string.Equals(step.BodyId, startId, StringComparison.Ordinal))
+                    return new MissionStepGoal(StepGoalKind.LowOrbit, startId, RouteEnd.Orbit, ReturnsAfter(steps, i, homeTrip, returnId), 0, stopCount);
+            }
         }
 
-        int stop = 0;
-        int lastStop = -1;
-        int lastStopNumber = 0;
         for (int t = firstTransfer; t < steps.Count; t = FindVisitEnd(steps, t))
         {
             int end = FindVisitEnd(steps, t);
-            bool home = t == homeTrip;
-            if (!home)
+            if (t == homeTrip)
             {
-                stop++;
-                lastStop = t;
-                lastStopNumber = stop;
-            }
-            if (!HasOpenArrival(steps, t, end))
+                if (HasOpenArrival(steps, t, end))
+                    return new MissionStepGoal(StepGoalKind.WayHome, steps[t].BodyId, RouteEnd.Orbit, false, 0, stopCount);
                 continue;
-            return home
-                ? new MissionStepGoal(StepGoalKind.WayHome, steps[t].BodyId, RouteEnd.Orbit, false, 0, stopCount)
-                : new MissionStepGoal(StepGoalKind.Stop, steps[t].BodyId, EndOfVisit(steps, t, end), end == homeTrip, stop, stopCount);
+            }
+            stop++;
+            lastStop = new MissionStepGoal(StepGoalKind.Stop, steps[t].BodyId, EndOfVisit(steps, t, end), end == homeTrip, stop, stopCount);
+            if (HasOpenArrival(steps, t, end))
+                return lastStop;
         }
 
         if (steps.Count > 0 && steps[^1] is { Kind: MissionStepKind.Land, Done: true } last
@@ -165,13 +178,28 @@ internal static class MissionSteps
         {
             return new MissionStepGoal(StepGoalKind.Completed, returnId, RouteEnd.Surface, false, 0, stopCount);
         }
-        if (lastStop >= 0)
+        return lastStop;
+    }
+
+    // The index of the landing or flyby at the start body among the steps before the first
+    // Transfer, or -1. The landing at the return body that ends a plan without a Transfer is the
+    // landing home of a LOW ORBIT mission, not a visit.
+    private static int FindStartArrival(IReadOnlyList<MissionStepView> steps, int firstTransfer, string startId, string returnId)
+    {
+        for (int i = 0; i < firstTransfer; i++)
         {
-            int end = FindVisitEnd(steps, lastStop);
-            return new MissionStepGoal(StepGoalKind.Stop, steps[lastStop].BodyId, EndOfVisit(steps, lastStop, end), end == homeTrip,
-                lastStopNumber, stopCount);
+            MissionStepView step = steps[i];
+            if (step.Kind is not (MissionStepKind.Land or MissionStepKind.Flyby)
+                || !string.Equals(step.BodyId, startId, StringComparison.Ordinal))
+            {
+                continue;
+            }
+            bool landingHome = step.Kind == MissionStepKind.Land && firstTransfer == steps.Count && i == steps.Count - 1
+                && string.Equals(step.BodyId, returnId, StringComparison.Ordinal);
+            if (!landingHome)
+                return i;
         }
-        return default;
+        return -1;
     }
 
     // Identifies the steps of a plan by their count, kinds and bodies, and the plan's Edited flag,
@@ -261,8 +289,8 @@ internal static class PlannerHandoffRules
     public static bool CanReplace(bool hasPlan, bool edited) => !hasPlan || !edited;
 
     // ADD AS STOP inserts a visit before the trip home of a plan that already goes somewhere. It is
-    // not offered for the start body, which a stock plan visits only as its LOW ORBIT mission.
-    public static bool CanAddStop(bool hasPlan, bool planGoesSomewhere, bool targetIsStart) => hasPlan && planGoesSomewhere && !targetIsStart;
+    // not offered for a LOW ORBIT target, which names no body.
+    public static bool CanAddStop(bool hasPlan, bool planGoesSomewhere, bool targetIsLowOrbit) => hasPlan && planGoesSomewhere && !targetIsLowOrbit;
 
     // Whether a hand-off in flight first starts the plan where the vessel is now, as the planner's
     // "From here" start does: for a new plan and for a plan that starts on the ground, because the
@@ -403,13 +431,20 @@ internal static class MissionRoutes
         return false;
     }
 
-    // The quick plan a route writes. The start body as the target is the stock LOW ORBIT mission.
-    // The cruise speed of an interstellar route is clamped to the range a stock mission accepts. A
-    // NaN cruise speed is one the panel does not show, so the plan keeps its own.
-    public static MissionWrite PlanFor(string targetBodyId, string? startBodyId, RouteEnd end, bool returnTrip, bool interstellar, double cruiseSpeedC)
+    // The quick plan a route writes. A target that is both the plan's start and its home is the
+    // stock LOW ORBIT mission, which the mission picker offers in place of the home body. A start
+    // body away from home, as a plan started where the vessel is has, is a destination like any
+    // other, and stock writes no Transfer to it (VehicleMissionSteps.WriteQuickPlan). The cruise
+    // speed of an interstellar route is clamped to the range a stock mission accepts. A NaN
+    // cruise speed is one the panel does not show, so the plan keeps its own.
+    public static MissionWrite PlanFor(string targetBodyId, string? startBodyId, string? homeBodyId, RouteEnd end, bool returnTrip, bool interstellar,
+        double cruiseSpeedC)
     {
-        if (!string.IsNullOrEmpty(startBodyId) && string.Equals(targetBodyId, startBodyId, StringComparison.Ordinal))
+        if (!string.IsNullOrEmpty(startBodyId) && string.Equals(targetBodyId, startBodyId, StringComparison.Ordinal)
+            && string.Equals(targetBodyId, homeBodyId, StringComparison.Ordinal))
+        {
             return new MissionWrite(MissionGoal.LowOrbit, "", RouteArrival.Orbit, returnTrip, null);
+        }
 
         double? cruise = interstellar && !double.IsNaN(cruiseSpeedC)
             ? Math.Clamp(cruiseSpeedC, MinCruiseSpeedC, MaxCruiseSpeedC)
