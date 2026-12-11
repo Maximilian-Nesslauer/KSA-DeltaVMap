@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using DeltaVMap.Core;
 using KSA;
 
@@ -19,7 +20,12 @@ internal static class MissionReader
         return tree != null ? new MissionHost(tree, vehicle, vehicle == null) : null;
     }
 
-    // Null when the craft has no mission plan.
+    // The step views of the plan being read. The reader runs on the main thread only.
+    private static readonly List<MissionStepView> _steps = new();
+
+    // Null when the craft has no mission plan. A plan with steps is read from its steps; a plan
+    // without steps, which stock fills only when it plans with it (VehicleMissionPlan.EnsureSteps),
+    // is read from its quick fields. The read calls no stock method that writes into the plan.
     internal static MissionSnapshot? Read(PartTree tree)
     {
         try
@@ -28,36 +34,40 @@ internal static class MissionReader
             if (mission == null)
                 return null;
 
-            // Stock records the arrival as soon as the destination is on the vessel's parent chain
-            // (VehicleMissionProgress.Record), so a mission to a body that encloses the plan's home,
-            // such as the home star, counts as arrived at launch. Routing ignores such an arrival.
-            bool arrived = mission.ArrivedAt.HasValue;
-            if (arrived && VehicleMissionSteps.FindHome(mission) is { } home)
-                arrived = VehicleMissionProgress.FindRelation(home, mission.BodyId ?? "") == VehicleMissionBodyRelation.Outside;
-
             MissionGoal destination = mission.Destination switch
             {
                 VehicleMissionDestination.LowOrbit => MissionGoal.LowOrbit,
                 VehicleMissionDestination.Body => MissionGoal.Body,
                 _ => MissionGoal.None,
             };
+            IParentBody? home = VehicleMissionSteps.FindHome(mission);
             // Stock plans a LOW ORBIT mission as an orbit (VehicleMissionSteps.WriteQuickPlan ignores
             // the arrival then) and keeps the arrival the plan had before, which can be a flyby or a
             // landing elsewhere.
-            return new MissionSnapshot(
+            var snapshot = new MissionSnapshot(
                 destination,
                 mission.BodyId ?? "",
                 destination == MissionGoal.LowOrbit ? RouteArrival.Orbit : ToRoute(mission.Arrival),
                 mission.Trip == VehicleMissionTrip.Return,
-                mission.Stay.Seconds(),
                 mission.CruiseSpeedC,
                 mission.Custom,
-                arrived,
+                Arrived: false,
                 Returned: mission.ReturnedAt.HasValue,
-                Edited: mission.Edited,
                 // VehicleMissionSteps.FindReturn and FindHome only read the plan and the system.
                 ReturnBodyId: VehicleMissionSteps.FindReturn(mission)?.Id,
-                LowOrbitBodyId: mission.Start?.Body is { Length: > 0 } start ? start : VehicleMissionSteps.FindHome(mission)?.Id);
+                LowOrbitBodyId: mission.Start?.Body is { Length: > 0 } start ? start : home?.Id,
+                Edited: mission.Edited);
+
+            if (mission.Steps.Count > 0 && home != null)
+                return WithSteps(snapshot, mission, home);
+
+            // Stock records the arrival as soon as the destination is on the vessel's parent chain
+            // (VehicleMissionProgress.Record), so a mission to a body that encloses the plan's home,
+            // such as the home star, counts as arrived at launch. Routing ignores such an arrival.
+            bool arrived = mission.ArrivedAt.HasValue;
+            if (arrived && home != null)
+                arrived = VehicleMissionProgress.FindRelation(home, mission.BodyId ?? "") == VehicleMissionBodyRelation.Outside;
+            return snapshot with { Arrived = arrived };
         }
         catch (Exception ex)
         {
@@ -66,12 +76,38 @@ internal static class MissionReader
         }
     }
 
+    private static MissionSnapshot WithSteps(in MissionSnapshot snapshot, VehicleMissionPlan mission, IParentBody home)
+    {
+        _steps.Clear();
+        try
+        {
+            List<VehicleMissionStep> steps = mission.Steps;
+            for (int i = 0; i < steps.Count; i++)
+            {
+                VehicleMissionStep step = steps[i];
+                _steps.Add(new MissionStepView((MissionStepKind)(byte)step.Kind, step.Body ?? "", step.DoneAt.HasValue));
+            }
+            string startId = VehicleMissionSteps.FindStartId(mission, home);
+            string returnId = VehicleMissionSteps.FindReturnId(mission, home);
+            return snapshot with
+            {
+                Steps = MissionSteps.NextGoal(_steps, startId, returnId),
+                StepsHash = MissionSteps.Hash(_steps, mission.Edited),
+                DoneSteps = MissionSteps.CountDone(_steps),
+            };
+        }
+        finally
+        {
+            // The static list must not keep a plan's strings alive after the read.
+            _steps.Clear();
+        }
+    }
+
     internal static IParentBody? HomeBody() => Universe.CurrentSystem?.HomeBody;
 
-    // The body a stock LOW ORBIT mission of tree's plan orbits and the body the stock mission picker
-    // hides among the destinations: the plan's start (VehicleMissionSteps.FindStartId), else the
-    // plan's home (FindHome, which the editor's launch window sets to the launch body), else the
-    // system's home body when the craft has no plan.
+    // The body a stock LOW ORBIT mission of tree's plan orbits: the plan's start
+    // (VehicleMissionSteps.FindStartId), else the plan's home (FindHome, which the editor's launch
+    // window sets to the launch body), else the system's home body when the craft has no plan.
     internal static IParentBody? StartBody(PartTree? tree)
     {
         if (tree?.VehicleMission is not { } plan)

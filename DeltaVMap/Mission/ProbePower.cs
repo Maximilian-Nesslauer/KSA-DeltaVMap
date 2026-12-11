@@ -4,7 +4,7 @@ using KSA;
 
 namespace DeltaVMap.Mission;
 
-// The probe core power of an uncrewed vessel in flight, for comparison with a mission time.
+// The probe core power of an uncrewed vessel in flight.
 //
 // The state mirrors stock's private Vehicle.ScanControls and Vehicle.ScanProbeCore from the power
 // holds stock has already written, without their PowerConsumer.Hold writes. "Unpowered" is the
@@ -19,7 +19,7 @@ namespace DeltaVMap.Mission;
 // aboard counts. Re-verify these stock paths on each game update.
 internal static class ProbePower
 {
-    // The balance moves with sunlight and the loads switched on, slowly against mission times.
+    // The balance moves with sunlight and the loads switched on, slowly against the times it shows.
     private const double RecomputeIntervalSeconds = 1.0;
 
     private static PartTree? _tree;

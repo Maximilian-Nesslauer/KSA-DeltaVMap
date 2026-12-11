@@ -590,8 +590,8 @@ internal sealed class MapWindow : ImGuiWindow
 
         if (_mission.MissionRouteRequested)
             ApplyMissionRoute();
-        else if (_mission.WriteRequestedMission())
-            AcceptMissionWrite();
+        else if (_mission.RunRequestedHandoff())
+            AcceptHandoff();
     }
 
     // The Transfer-windows overlay, floated bottom-left inside the canvas (mirroring the top-
@@ -1864,11 +1864,11 @@ internal sealed class MapWindow : ImGuiWindow
         _missionContext = BuildMissionContext(c.Host, c.Mission, c.Goal);
     }
 
-    // SET AS MISSION wrote the selected route into the mission. The write never re-routes, and
+    // A hand-off wrote the selected route into the mission plan. The write never re-routes, and
     // the selection stays the player's: stock records the arrival again one frame after a flight
     // write to the body the vessel is in, and a selection marked as the mission's would then jump
-    // to the way home.
-    private void AcceptMissionWrite()
+    // to the way home. A stop added to a plan can also come after the plan's next goal.
+    private void AcceptHandoff()
     {
         if (_missionContext.Host is { } host)
             _missionKey = MissionRoutes.KeyOf(host.Tree, MissionReader.Read(host.Tree));
