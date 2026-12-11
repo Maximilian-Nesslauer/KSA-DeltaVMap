@@ -27,27 +27,27 @@ public sealed class ReturnCompletionTest : IHarnessTest
             return 1;
         }
 
-        var plan = new MissionPlan
+        var plan = new VehicleMissionPlan
         {
-            Destination = MissionDestination.Body,
+            Destination = VehicleMissionDestination.Body,
             BodyId = mars.Id,
-            Arrival = MissionArrival.Orbit,
-            Trip = MissionTrip.Return,
+            Arrival = VehicleMissionArrival.Orbit,
+            Trip = VehicleMissionTrip.Return,
         };
-        var tree = new PartTree { Mission = plan };
+        var tree = new PartTree { VehicleMission = plan };
 
-        MissionProgress.Record(plan,
+        VehicleMissionProgress.Record(plan,
             new ArrivalEvent(ArrivalEventKind.Arrived, marsDestination, DestinationSituations.Orbiting, 10), mars, home.Id);
-        MissionProgress.Record(plan,
+        VehicleMissionProgress.Record(plan,
             new ArrivalEvent(ArrivalEventKind.Left, marsDestination, DestinationSituations.InSoi, 20), star, home.Id);
-        MissionProgress.Record(plan,
+        VehicleMissionProgress.Record(plan,
             new ArrivalEvent(ArrivalEventKind.Arrived, homeDestination, DestinationSituations.Orbiting, 30), home, home.Id);
         MissionSnapshot? returning = MissionReader.Read(tree);
         bool ok = Check("home orbit leaves the homeward route active",
             plan.LeftAt.HasValue && !plan.ReturnedAt.HasValue
             && MissionRoutes.DefaultRoute(returning, home.Id) == new MissionRouteGoal(home.Id, RouteEnd.Orbit, false, true));
 
-        MissionProgress.Record(plan,
+        VehicleMissionProgress.Record(plan,
             new ArrivalEvent(ArrivalEventKind.Changed, homeDestination, DestinationSituations.Landed, 40), home, home.Id);
         MissionSnapshot? completed = MissionReader.Read(tree);
         ok &= Check("stock touchdown ends the homeward route",
@@ -59,7 +59,7 @@ public sealed class ReturnCompletionTest : IHarnessTest
             MissionRoutes.ShouldApply(before, after, false, true, true, true)
             && !MissionRoutes.ShouldApply(before, after, false, true, false, true));
 
-        MissionTransfer.Retarget(plan, mars.Id);
+        VehicleMissionTransfer.Retarget(plan, mars.Id);
         MissionSnapshot? retargeted = MissionReader.Read(tree);
         ok &= Check("stock retarget restores the outbound route",
             !plan.ReturnedAt.HasValue

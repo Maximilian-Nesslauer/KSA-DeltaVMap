@@ -64,7 +64,7 @@ internal sealed class MissionSection
         " In flight it replaces all of these at once, while the stock UPDATE MISSION button changes only the "
         + "destination. It also clears the arrival the mission has recorded; stock records it again at once if the "
         + "vessel is already there.";
-    private const string WriteTooltipHome = " The home body is the stock LOW ORBIT mission.";
+    private const string WriteTooltipHome = " The start body of the plan is the stock LOW ORBIT mission.";
     private static readonly string[] WriteTooltips =
     {
         WriteTooltipBase + WriteTooltipFlight,
@@ -205,8 +205,11 @@ internal sealed class MissionSection
         _cruiseC = _interstellar && leg != null ? leg.CurrentCruiseSpeed / InterstellarMath.SpeedOfLight : double.NaN;
 
         bool wayHome = context.Goal is { WayHome: true };
+        // A plan edited in the stock Mission Planner has steps that its quick fields do not
+        // describe, so its route is timed as any other route, not as the vessel's mission.
         IsMissionRoute = MissionRoutes.IsMissionRoute(context.Goal, context.GoalEndOnMap, summary.Target.Body.Id, _end, options.ShowReturnTrip)
-            && CruiseMatches(context.Mission);
+            && CruiseMatches(context.Mission)
+            && context.Mission is not { Edited: true };
 
         // On the mission's route the timing takes the plan's arrival and stay, even where the map
         // fell back to another node of the body. The legs still start where the vessel is now. The
@@ -430,8 +433,13 @@ internal sealed class MissionSection
         if (IsMissionRoute || _context.Host is not { } host)
             return;
         Astronomical target = summary.Target.Body;
-        IParentBody? home = MissionReader.HomeBody();
-        string? refusal = MissionWriter.RefusalFor(target, _end, home);
+        IParentBody? home = MissionReader.StartBody(host.Tree);
+        // A write builds the plan's steps again from its quick fields
+        // (VehicleMissionSteps.WriteQuickPlan), which would drop the stops and figures the player
+        // set by hand in the stock Mission Planner.
+        string? refusal = host.Tree.VehicleMission is { Edited: true }
+            ? "THE MISSION PLAN WAS EDITED IN THE MISSION PLANNER, CHANGE IT THERE"
+            : MissionWriter.RefusalFor(target, _end, home);
         if (refusal != null)
         {
             ConsoleUi.StatusText(refusal);

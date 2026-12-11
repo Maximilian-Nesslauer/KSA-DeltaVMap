@@ -7,7 +7,7 @@ using KSA;
 namespace DeltaVMap.HarnessTests;
 
 // Checks the wait for the return window in the transfer window list against the stock mission
-// timing. The list takes the wait from MissionTiming.ComputeReturnWaitSeconds with the transfer
+// timing. The list takes the wait from VehicleMissionTiming.ComputeReturnWaitSeconds with the transfer
 // time of the map's dV cache, so for every sibling window of the home body that time must equal
 // the one stock times a mission with: OrbitalTransfers.HohmannSeconds between the stock circular
 // radii of the two orbits.

@@ -303,7 +303,7 @@ public sealed class StockPlannerKeysTest : IHarnessTest
             {
                 Type = hohmann,
                 Source = new TransferObject(vehicle),
-                Destination = new TransferObject(-1),
+                Destination = TransferObject.None,
                 Entry = null,
                 PickMissionDestination = false,
                 ResetTarget = false
@@ -355,7 +355,7 @@ public sealed class StockPlannerKeysTest : IHarnessTest
             ok &= Check($"{label}: closing the window drops the pending pick",
                 !StockPlannerBridge.HasPendingPick && StockPlannerBridge.Capture().Destination.GetKey() == "N/A");
 
-            ok &= CheckStaleDestination(system, vehicle, destination, start, interstellar, label);
+            ok &= CheckRemovedSelection(system, vehicle, destination, start, interstellar, label);
         }
         finally
         {
@@ -392,31 +392,32 @@ public sealed class StockPlannerKeysTest : IHarnessTest
         return ok;
     }
 
-    // A destination index past the end of the system, as after a vessel was removed, with the plan
-    // type already set and a new source, so the source write runs SetTransferInfo. Stock's
-    // TransferPlanner.Destination throws on that index, so the bridge must clear it first.
-    private static bool CheckStaleDestination(CelestialSystem system, Vehicle vehicle, Astronomical destination,
+    // A source and a destination whose bodies are gone, as after a vessel was removed, with the plan
+    // type already set, so the source write runs SetTransferInfo. TransferObject.Body gives null
+    // for a body that is gone, so such a selection reads as none, here written as
+    // TransferObject.None.
+    private static bool CheckRemovedSelection(CelestialSystem system, Vehicle vehicle, Astronomical destination,
         StockPlannerBridge.PlannerState start, TransferType interstellar, string label)
     {
-        StockPlannerBridge.PlannerState stale = start with
+        StockPlannerBridge.PlannerState removed = start with
         {
-            Source = new TransferObject(-1),
-            Destination = new TransferObject(system.Count + 3),
+            Source = TransferObject.None,
+            Destination = TransferObject.None,
             Calculated = true
         };
 
-        StockPlannerBridge.Restore(in stale);
-        bool ok = Check($"{label}, stale destination: the preselect runs without a throw",
+        StockPlannerBridge.Restore(in removed);
+        bool ok = Check($"{label}, removed selection: the preselect runs without a throw",
             Runs(() => StockPlannerBridge.PreselectHohmann(vehicle, destination, windowShown: true)));
         StockPlannerBridge.PlannerState after = StockPlannerBridge.Capture();
-        ok &= Check($"{label}, stale destination: the source is {vehicle.Id} and the destination is the pick",
+        ok &= Check($"{label}, removed selection: the source is {vehicle.Id} and the destination is the pick",
             after.Source.GetKey() == vehicle.Id && after.Destination.GetKey() == destination.Id && !after.Calculated);
 
-        StockPlannerBridge.Restore(stale with { Type = interstellar });
-        ok &= Check("Interstellar, stale destination: the preselect runs without a throw",
+        StockPlannerBridge.Restore(removed with { Type = interstellar });
+        ok &= Check("Interstellar, removed selection: the preselect runs without a throw",
             Runs(() => StockPlannerBridge.Preselect(vehicle, null, null)));
         after = StockPlannerBridge.Capture();
-        ok &= Check("Interstellar, stale destination: the destination is cleared",
+        ok &= Check("Interstellar, removed selection: the destination is cleared",
             after.Source.GetKey() == vehicle.Id && after.Destination.GetKey() == "N/A" && !after.Calculated);
         return ok;
     }

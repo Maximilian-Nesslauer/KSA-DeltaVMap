@@ -6,7 +6,7 @@ using KSA;
 namespace DeltaVMap.Mission;
 
 // Air, water, food and CO2 scrubbers aboard against the legs of a mission, through the same stock
-// calls the transfer planner's mission line (MissionTransfer.DrawSupplies) and the life support
+// calls the transfer planner's mission line (VehicleMissionTransfer.DrawSupplies) and the life support
 // window (LifeSupportWindow.DrawContent) make. The habitat zones come from
 // PartTree.EnsureHabitatZones, which runs PartTree.EnsureDerived, so a flight read waits behind
 // DerivedGate as the staged delta-v readout does. The supply states (PartTree.Moles and the habitat
@@ -21,7 +21,7 @@ internal static class MissionSupplyCheck
     private readonly record struct Key(PartTree Tree, bool InEditor, double Out, double Stay, double Back, double Wait);
 
     private static readonly List<LifeSupportForecast> _forecasts = new();
-    private static readonly List<ZoneMission> _missions = new();
+    private static readonly List<ZoneVehicleMission> _missions = new();
 
     private static Key? _key;
     private static SupplyVerdict? _verdict;
@@ -82,32 +82,32 @@ internal static class MissionSupplyCheck
         if (zones.Length == 0)
             return null;
 
-        MissionLegs legs = MissionLegs.FromSeconds(MissionLegsStatus.Planned,
+        VehicleMissionLegs legs = VehicleMissionLegs.FromSeconds(VehicleMissionLegsStatus.Planned,
             times.OutSeconds, times.StaySeconds, times.BackSeconds, times.ReturnWaitSeconds);
-        // LifeSupport.ComputeZoneForecasts appends to the list, and MissionSupplies.Compute reads
+        // LifeSupport.ComputeZoneForecasts appends to the list, and VehicleMissionSupplies.Compute reads
         // its entries by zone index, so a list that is not cleared first gives the forecasts of
         // the call before.
         _forecasts.Clear();
-        // Flight as MissionTransfer.DrawSupplies, the editor as LifeSupportWindow, which counts
+        // Flight as VehicleMissionTransfer.DrawSupplies, the editor as LifeSupportWindow, which counts
         // the seats when no kitten is assigned yet.
         LifeSupport.ComputeZoneForecasts(tree, tree.Moles.States, null, seatsWhenUnassigned: inEditor,
             LifeSupport.GetFlightAir(tree), _forecasts);
-        MissionSupplies.Compute(tree, zones, _forecasts, in legs, _missions);
-        int shortest = MissionSupplies.FindShortest(_missions);
+        VehicleMissionSupplies.Compute(tree, zones, _forecasts, in legs, _missions);
+        int shortest = VehicleMissionSupplies.FindShortest(_missions);
         // No kitten on any leg: the craft is not crewed for this route. Stock would print ENOUGH;
         // the map shows nothing instead.
         if (shortest < 0)
             return null;
 
-        ZoneMission zone = _missions[shortest];
+        ZoneVehicleMission zone = _missions[shortest];
         SupplyKind supply = zone.FirstSupply switch
         {
-            MissionSupply.Air => SupplyKind.Air,
-            MissionSupply.Scrubber => SupplyKind.Scrubber,
-            MissionSupply.Water => SupplyKind.Water,
+            VehicleMissionSupply.Air => SupplyKind.Air,
+            VehicleMissionSupply.Scrubber => SupplyKind.Scrubber,
+            VehicleMissionSupply.Water => SupplyKind.Water,
             _ => SupplyKind.Food,
         };
-        return new SupplyVerdict(zone.Verdict == MissionSupplyVerdict.Short, supply, zone.ShortBy.Seconds(), shortest + 1, zones.Length);
+        return new SupplyVerdict(zone.Verdict == VehicleMissionSupplyVerdict.Short, supply, zone.ShortBy.Seconds(), shortest + 1, zones.Length);
     }
 
     internal static void Reset()

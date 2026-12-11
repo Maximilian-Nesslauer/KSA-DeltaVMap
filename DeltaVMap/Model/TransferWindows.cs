@@ -22,7 +22,7 @@ namespace DeltaVMap.Model;
 // figures will silently diverge from the stock alignment planner; re-verify against
 // AlignmentTime when the game updates. The prograde countdown to an inner sibling differs
 // from AlignmentTime on purpose (the TransferWindow header says why). The wait for the return
-// window is stock's own MissionTiming.ComputeReturnWaitSeconds, so it agrees with the stock
+// window is stock's own VehicleMissionTiming.ComputeReturnWaitSeconds, so it agrees with the stock
 // mission timing.
 internal static class TransferWindows
 {
@@ -135,7 +135,7 @@ internal static class TransferWindows
                 SynodicRate = synodicRate,
                 SynodicPeriodSeconds = synodicPeriod,
                 TransferTimeSeconds = transferTime,
-                ReturnWaitSeconds = MissionTiming.ComputeReturnWaitSeconds(sourceOrbit, targetOrbit, transferTime),
+                ReturnWaitSeconds = VehicleMissionTiming.ComputeReturnWaitSeconds(sourceOrbit, targetOrbit, transferTime),
                 EjectionAngle = ejectionAngle,
                 EjectionOutward = ejectionOutward,
                 Retrograde = retrograde,

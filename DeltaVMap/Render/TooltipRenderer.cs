@@ -112,7 +112,7 @@ internal sealed class TooltipRenderer
             Add("Eccentricity: " + orbiter.Orbit.Eccentricity.ToString("0.000", Inv));
         }
 
-        PhysicalAtmosphere? atmosphere = OrbitalStates.Atmosphere(body.GetPhysicalAtmosphere());
+        PhysicalAtmosphere? atmosphere = OrbitalStates.Atmosphere((body as Celestial)?.GetPhysicalAtmosphere());
         if (atmosphere == null)
         {
             AddDisabled("No atmosphere");

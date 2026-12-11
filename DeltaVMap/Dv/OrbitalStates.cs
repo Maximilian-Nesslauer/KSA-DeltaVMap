@@ -121,7 +121,7 @@ internal static class OrbitalStates
     // jet halo and the aerobrake marker agree with the routing on which bodies "have air".
     public static bool HasUsableAtmosphere(Astronomical body)
     {
-        return IsUsable(body.GetPhysicalAtmosphere());
+        return IsUsable((body as Celestial)?.GetPhysicalAtmosphere());
     }
 
     public static bool IsUsable(PhysicalAtmosphere? atmosphere)

@@ -2,17 +2,19 @@ using System;
 
 namespace DeltaVMap.Mission;
 
-// The member order of KSA.MissionDestination.
+// The member order of KSA.VehicleMissionDestination.
 internal enum MissionGoal : byte { None, LowOrbit, Body }
 
-// The member order of KSA.MissionArrival.
+// The member order of KSA.VehicleMissionArrival.
 internal enum RouteArrival : byte { Flyby, Orbit, Land }
 
 // What the target node of a route is: an orbit, the surface, or a flyby (intercept) state.
 internal enum RouteEnd : byte { Orbit, Surface, Flyby }
 
 // A vessel's mission plan, free of game types. Arrived is true only when the arrival counts for
-// routing (MissionReader leaves out an arrival at a body that encloses the home body).
+// routing (MissionReader leaves out an arrival at a body that encloses the home body). ReturnBodyId
+// is where the trip home goes and LowOrbitBodyId the body a LOW ORBIT mission orbits, as the stock
+// plan names them; null means the system's home body.
 internal readonly record struct MissionSnapshot(
     MissionGoal Destination,
     string BodyId,
@@ -22,7 +24,10 @@ internal readonly record struct MissionSnapshot(
     double CruiseSpeedC,
     bool Custom,
     bool Arrived,
-    bool Returned = false)
+    bool Returned = false,
+    string? ReturnBodyId = null,
+    string? LowOrbitBodyId = null,
+    bool Edited = false)
 {
     public bool Completed => Destination == MissionGoal.Body && !Custom && Return && Returned;
 }
@@ -40,7 +45,9 @@ internal readonly record struct MissionKey(
     bool Return,
     bool Custom,
     bool Arrived,
-    bool Completed);
+    bool Completed,
+    string ReturnBodyId = "",
+    string LowOrbitBodyId = "");
 
 // The fields a route writes into a stock mission plan, normalized by MissionRoutes.PlanFor.
 // CruiseSpeedC is null for an in-system route and for an interstellar route without a known cruise
@@ -57,7 +64,7 @@ internal readonly record struct MissionWrite(
 // for, when that route replaces the selection, and which plan a route writes back.
 internal static class MissionRoutes
 {
-    // MissionPlan.MIN_CRUISE_SPEED_C, MAX_CRUISE_SPEED_C and DEFAULT_STAY_SECONDS.
+    // VehicleMissionPlan.MIN_CRUISE_SPEED_C, MAX_CRUISE_SPEED_C and DEFAULT_STAY_SECONDS.
     public const double MinCruiseSpeedC = 0.001;
     public const double MaxCruiseSpeedC = 0.8999999999999999;
     public const double DefaultStaySeconds = 86400.0;
@@ -71,16 +78,18 @@ internal static class MissionRoutes
 
         if (m.Arrived && m.Return)
         {
-            return string.IsNullOrEmpty(homeBodyId)
+            string? returnId = string.IsNullOrEmpty(m.ReturnBodyId) ? homeBodyId : m.ReturnBodyId;
+            return string.IsNullOrEmpty(returnId)
                 ? null
-                : new MissionRouteGoal(homeBodyId, RouteEnd.Orbit, Return: false, WayHome: true);
+                : new MissionRouteGoal(returnId, RouteEnd.Orbit, Return: false, WayHome: true);
         }
 
         if (m.Destination == MissionGoal.LowOrbit)
         {
-            return string.IsNullOrEmpty(homeBodyId)
+            string? orbitId = string.IsNullOrEmpty(m.LowOrbitBodyId) ? homeBodyId : m.LowOrbitBodyId;
+            return string.IsNullOrEmpty(orbitId)
                 ? null
-                : new MissionRouteGoal(homeBodyId, RouteEnd.Orbit, m.Return, WayHome: false);
+                : new MissionRouteGoal(orbitId, RouteEnd.Orbit, m.Return, WayHome: false);
         }
 
         if (string.IsNullOrEmpty(m.BodyId))
@@ -121,11 +130,12 @@ internal static class MissionRoutes
     {
         if (mission is not { } m)
             return new MissionKey(tree, MissionGoal.None, "", RouteArrival.Orbit, false, false, false, false);
-        return new MissionKey(tree, m.Destination, m.BodyId ?? "", m.Arrival, m.Return, m.Custom, m.Arrived, m.Completed);
+        return new MissionKey(tree, m.Destination, m.BodyId ?? "", m.Arrival, m.Return, m.Custom, m.Arrived, m.Completed,
+            m.ReturnBodyId ?? "", m.LowOrbitBodyId ?? "");
     }
 
     // Whether the mission updates the selection now. Only while the Life Support rule is
-    // on, because with the rule off stock plans with no mission (MissionTransfer.FindDestinationId).
+    // on, because with the rule off stock plans with no mission (VehicleMissionTransfer.FindDestinationId).
     // A change of the mission itself replaces even a pick of the player, because the player
     // changed the mission. Another craft or an arrival replaces only no selection or a selection
     // the mission made. A completed return clears a selection the mission made.
@@ -172,7 +182,7 @@ internal static class MissionRoutes
     }
 
     // A stay a plan can hold: not negative, and the stock default for one that is not finite,
-    // because the UniverseTime of MissionPlan.Stay cannot hold a NaN.
+    // because the UniverseTime of VehicleMissionPlan.Stay cannot hold a NaN.
     public static double NormalizeStay(double seconds)
     {
         return double.IsFinite(seconds) ? Math.Max(0.0, seconds) : DefaultStaySeconds;
