@@ -9,17 +9,17 @@ namespace DeltaVMap.Mission;
 // vehicle editor. Vehicle is null in the editor.
 internal readonly record struct MissionHost(PartTree Tree, Vehicle? Vehicle, bool InEditor);
 
-// Reads the mission plan of a craft (PartTree.Mission) into a snapshot free of game types.
+// Reads the mission plan of a craft (PartTree.VehicleMission) into a snapshot free of game types.
 internal static class MissionReader
 {
-    private static readonly AccessTools.FieldRef<MissionPlan, UniverseTime?>? ReturnedAt = BindReturnedAt();
+    private static readonly AccessTools.FieldRef<VehicleMissionPlan, UniverseTime?>? ReturnedAt = BindReturnedAt();
 
-    private static AccessTools.FieldRef<MissionPlan, UniverseTime?>? BindReturnedAt()
+    private static AccessTools.FieldRef<VehicleMissionPlan, UniverseTime?>? BindReturnedAt()
     {
         // KSA 5901 does not report return completion.
-        var field = AccessTools.DeclaredField(typeof(MissionPlan), nameof(MissionPlan.ReturnedAt));
+        var field = AccessTools.DeclaredField(typeof(VehicleMissionPlan), nameof(VehicleMissionPlan.ReturnedAt));
         return field != null && field.FieldType == typeof(UniverseTime?) && !field.IsStatic
-            ? AccessTools.FieldRefAccess<MissionPlan, UniverseTime?>(field)
+            ? AccessTools.FieldRefAccess<VehicleMissionPlan, UniverseTime?>(field)
             : null;
     }
 
@@ -36,30 +36,30 @@ internal static class MissionReader
     {
         try
         {
-            MissionPlan? mission = tree.Mission;
+            VehicleMissionPlan? mission = tree.VehicleMission;
             if (mission == null)
                 return null;
 
             // Stock records the arrival as soon as the destination is on the vessel's parent chain
-            // (MissionProgress.Record), so a mission to a body that encloses the home body, such
+            // (VehicleMissionProgress.Record), so a mission to a body that encloses the home body, such
             // as the home star, counts as arrived at launch. Routing ignores such an arrival.
             bool arrived = mission.ArrivedAt.HasValue;
             if (arrived && Universe.CurrentSystem?.HomeBody is { } home)
-                arrived = MissionProgress.FindRelation(home, mission.BodyId ?? "") == MissionBodyRelation.Outside;
+                arrived = VehicleMissionProgress.FindRelation(home, mission.BodyId ?? "") == VehicleMissionBodyRelation.Outside;
 
             MissionGoal destination = mission.Destination switch
             {
-                MissionDestination.LowOrbit => MissionGoal.LowOrbit,
-                MissionDestination.Body => MissionGoal.Body,
+                VehicleMissionDestination.LowOrbit => MissionGoal.LowOrbit,
+                VehicleMissionDestination.Body => MissionGoal.Body,
                 _ => MissionGoal.None,
             };
-            // Stock times a LOW ORBIT mission as an orbit (MissionTiming.Compute) and keeps the
+            // Stock times a LOW ORBIT mission as an orbit (VehicleMissionTiming.Compute) and keeps the
             // arrival the plan had before, which can be a flyby or a landing elsewhere.
             return new MissionSnapshot(
                 destination,
                 mission.BodyId ?? "",
                 destination == MissionGoal.LowOrbit ? RouteArrival.Orbit : ToRoute(mission.Arrival),
-                mission.Trip == MissionTrip.Return,
+                mission.Trip == VehicleMissionTrip.Return,
                 mission.Stay.Seconds(),
                 mission.CruiseSpeedC,
                 mission.Custom,
@@ -77,23 +77,23 @@ internal static class MissionReader
 
     internal static string? HomeBodyId() => HomeBody()?.Id;
 
-    internal static RouteArrival ToRoute(MissionArrival arrival)
+    internal static RouteArrival ToRoute(VehicleMissionArrival arrival)
     {
         return arrival switch
         {
-            MissionArrival.Flyby => RouteArrival.Flyby,
-            MissionArrival.Land => RouteArrival.Land,
+            VehicleMissionArrival.Flyby => RouteArrival.Flyby,
+            VehicleMissionArrival.Land => RouteArrival.Land,
             _ => RouteArrival.Orbit,
         };
     }
 
-    internal static MissionArrival ToGame(RouteArrival arrival)
+    internal static VehicleMissionArrival ToGame(RouteArrival arrival)
     {
         return arrival switch
         {
-            RouteArrival.Flyby => MissionArrival.Flyby,
-            RouteArrival.Land => MissionArrival.Land,
-            _ => MissionArrival.Orbit,
+            RouteArrival.Flyby => VehicleMissionArrival.Flyby,
+            RouteArrival.Land => VehicleMissionArrival.Land,
+            _ => VehicleMissionArrival.Orbit,
         };
     }
 }

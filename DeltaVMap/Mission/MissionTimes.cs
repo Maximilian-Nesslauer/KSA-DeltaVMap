@@ -2,7 +2,7 @@ namespace DeltaVMap.Mission;
 
 internal enum MissionTimesStatus : byte { Unknown, FlybyReturnUnavailable, Planned }
 
-// The legs of a mission in seconds, as KSA.MissionLegs gives them. StaySeconds is the stay rounded
+// The legs of a mission in seconds, as KSA.VehicleMissionLegs gives them. StaySeconds is the stay rounded
 // up to the next return window, RequestedStaySeconds the stay that was asked for (0 for a flyby).
 internal readonly record struct MissionTimes(
     MissionTimesStatus Status,

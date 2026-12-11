@@ -431,7 +431,12 @@ internal sealed class MissionSection
             return;
         Astronomical target = summary.Target.Body;
         IParentBody? home = MissionReader.HomeBody();
-        string? refusal = MissionWriter.RefusalFor(target, _end, home);
+        // A write builds the plan's steps again from its quick fields
+        // (VehicleMissionSteps.WriteQuickPlan), which would drop the stops and figures the player
+        // set by hand in the stock Mission Planner.
+        string? refusal = host.Tree.VehicleMission is { Edited: true }
+            ? "THE MISSION PLAN WAS EDITED IN THE MISSION PLANNER, CHANGE IT THERE"
+            : MissionWriter.RefusalFor(target, _end, home);
         if (refusal != null)
         {
             ConsoleUi.StatusText(refusal);

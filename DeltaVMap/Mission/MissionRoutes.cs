@@ -2,10 +2,10 @@ using System;
 
 namespace DeltaVMap.Mission;
 
-// The member order of KSA.MissionDestination.
+// The member order of KSA.VehicleMissionDestination.
 internal enum MissionGoal : byte { None, LowOrbit, Body }
 
-// The member order of KSA.MissionArrival.
+// The member order of KSA.VehicleMissionArrival.
 internal enum RouteArrival : byte { Flyby, Orbit, Land }
 
 // What the target node of a route is: an orbit, the surface, or a flyby (intercept) state.
@@ -57,7 +57,7 @@ internal readonly record struct MissionWrite(
 // for, when that route replaces the selection, and which plan a route writes back.
 internal static class MissionRoutes
 {
-    // MissionPlan.MIN_CRUISE_SPEED_C, MAX_CRUISE_SPEED_C and DEFAULT_STAY_SECONDS.
+    // VehicleMissionPlan.MIN_CRUISE_SPEED_C, MAX_CRUISE_SPEED_C and DEFAULT_STAY_SECONDS.
     public const double MinCruiseSpeedC = 0.001;
     public const double MaxCruiseSpeedC = 0.8999999999999999;
     public const double DefaultStaySeconds = 86400.0;
@@ -125,7 +125,7 @@ internal static class MissionRoutes
     }
 
     // Whether the mission updates the selection now. Only while the Life Support rule is
-    // on, because with the rule off stock plans with no mission (MissionTransfer.FindDestinationId).
+    // on, because with the rule off stock plans with no mission (VehicleMissionTransfer.FindDestinationId).
     // A change of the mission itself replaces even a pick of the player, because the player
     // changed the mission. Another craft or an arrival replaces only no selection or a selection
     // the mission made. A completed return clears a selection the mission made.
@@ -172,7 +172,7 @@ internal static class MissionRoutes
     }
 
     // A stay a plan can hold: not negative, and the stock default for one that is not finite,
-    // because the UniverseTime of MissionPlan.Stay cannot hold a NaN.
+    // because the UniverseTime of VehicleMissionPlan.Stay cannot hold a NaN.
     public static double NormalizeStay(double seconds)
     {
         return double.IsFinite(seconds) ? Math.Max(0.0, seconds) : DefaultStaySeconds;

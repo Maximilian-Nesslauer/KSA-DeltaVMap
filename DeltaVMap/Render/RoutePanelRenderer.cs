@@ -80,7 +80,7 @@ internal sealed class RoutePanelRenderer
         bool ReturnTrip,
         int SectionVersion,
         bool SectionView,
-        bool MissionTiming);
+        bool VehicleMissionTiming);
 
     public void Reset()
     {

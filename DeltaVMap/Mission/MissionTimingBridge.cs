@@ -5,13 +5,15 @@ using KSA;
 
 namespace DeltaVMap.Mission;
 
-// The mission legs of a route through stock's own mission timing (MissionTiming.ComputeLegs and
-// ComputeInterstellarLegs), so the map times a route with the formulas the stock mission planner
-// and life support plan with.
+// The mission legs of a route through stock's own mission timing (VehicleMissionTiming.Compute),
+// so the map times a route with the formulas the stock mission planner and life support plan with.
+// Stock times a plan from its steps, and Compute writes the quick plan's steps into a plan that
+// has none (VehicleMissionPlan.EnsureSteps), so the route is timed on a plan of its own and never
+// on a craft's plan.
 internal static class MissionTimingBridge
 {
     // launch and destination are the bodies of the route's two ends. staySeconds goes to stock as
-    // it is, as MissionTiming.Compute passes the plan's stay. cruiseSpeedC is read only for a
+    // it is, as VehicleMissionTiming.Compute passes the plan's stay. cruiseSpeedC is read only for a
     // route between two star systems.
     internal static MissionTimes Compute(Astronomical launch, Astronomical destination, RouteArrival arrival, bool returnTrip, double staySeconds, double cruiseSpeedC)
     {
@@ -19,7 +21,7 @@ internal static class MissionTimingBridge
         {
             if (launch is not IParentBody from || destination is not IParentBody to)
                 return MissionTimes.Unknown;
-            bool interstellar = MissionTiming.IsInterstellar(from, to);
+            bool interstellar = VehicleMissionTiming.IsInterstellar(from, to);
             // A star or barycenter at the start of a route is a vessel in cruise around it. Stock
             // times a mission from a launch body and would start from a parking orbit just above
             // the hub (OrbitalTransfers.SafeOrbitRadius) instead of the vessel's orbit, with no
@@ -32,24 +34,29 @@ internal static class MissionTimingBridge
             if (!ChainIsBound(from) || !ChainIsBound(to))
                 return MissionTimes.Unknown;
 
-            MissionArrival gameArrival = MissionReader.ToGame(arrival);
-            MissionTrip trip = returnTrip ? MissionTrip.Return : MissionTrip.OneWay;
-            MissionLegs legs;
+            if (interstellar && double.IsNaN(cruiseSpeedC))
+                return MissionTimes.Unknown;
+
+            // A route that ends at its own start body is the stock LOW ORBIT mission. The plan's
+            // home is the route's start, so the quick plan starts there and the trip home returns
+            // there (VehicleMissionSteps.FindStartId, FindReturnId).
+            var plan = new VehicleMissionPlan
+            {
+                Destination = ReferenceEquals(from, to) ? VehicleMissionDestination.LowOrbit : VehicleMissionDestination.Body,
+                BodyId = ReferenceEquals(from, to) ? "" : destination.Id,
+                Arrival = MissionReader.ToGame(arrival),
+                Trip = returnTrip ? VehicleMissionTrip.Return : VehicleMissionTrip.OneWay,
+                Stay = new UniverseTime(staySeconds),
+                Home = launch.Id,
+            };
             if (interstellar)
-            {
-                if (double.IsNaN(cruiseSpeedC))
-                    return MissionTimes.Unknown;
-                legs = MissionTiming.ComputeInterstellarLegs(from, to, gameArrival, trip, staySeconds, cruiseSpeedC);
-            }
-            else
-            {
-                legs = MissionTiming.ComputeLegs(from, to, gameArrival, trip, staySeconds);
-            }
+                plan.CruiseSpeedC = cruiseSpeedC;
+            VehicleMissionLegs legs = VehicleMissionTiming.Compute(plan, from);
 
             MissionTimesStatus status = legs.Status switch
             {
-                MissionLegsStatus.Planned => MissionTimesStatus.Planned,
-                MissionLegsStatus.FlybyReturnUnavailable => MissionTimesStatus.FlybyReturnUnavailable,
+                VehicleMissionLegsStatus.Planned => MissionTimesStatus.Planned,
+                VehicleMissionLegsStatus.FlybyReturnUnavailable => MissionTimesStatus.FlybyReturnUnavailable,
                 _ => MissionTimesStatus.Unknown,
             };
             if (status == MissionTimesStatus.Unknown)

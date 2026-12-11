@@ -9,7 +9,7 @@ namespace DeltaVMap.HarnessTests;
 
 // Locks the mission adapters against stock. The mission enums are mirrored by member order and the
 // plan limits by value, so a reordered or retuned game type fails here first. The route timing
-// must equal stock's own mission timing (MissionTiming.Compute of a plan) for every body stock's
+// must equal stock's own mission timing (VehicleMissionTiming.Compute of a plan) for every body stock's
 // mission picker lists. With a vessel save it also checks the supply verdict against the stock
 // call sequence, that a flight supply read waits for pending habitat zones instead of building
 // them, the flight mission write, and the probe power against stock's PowerForecast.
@@ -49,15 +49,15 @@ public sealed class MissionCoreTest : IHarnessTest
     private static bool CheckEnumsAndConstants()
     {
         bool ok = true;
-        ok &= Check("MissionGoal follows MissionDestination", SameOrder<MissionDestination, MissionGoal>(null));
-        ok &= Check("RouteArrival follows MissionArrival", SameOrder<MissionArrival, RouteArrival>(null));
-        ok &= Check("SupplyKind follows MissionSupply", SameOrder<MissionSupply, SupplyKind>(null));
+        ok &= Check("MissionGoal follows VehicleMissionDestination", SameOrder<VehicleMissionDestination, MissionGoal>(null));
+        ok &= Check("RouteArrival follows VehicleMissionArrival", SameOrder<VehicleMissionArrival, RouteArrival>(null));
+        ok &= Check("SupplyKind follows VehicleMissionSupply", SameOrder<VehicleMissionSupply, SupplyKind>(null));
         ok &= Check("ProbeState follows ProbeCorePower", SameOrder<ProbeCorePower, ProbeState>(("NoProbeCore", "None")));
         ok &= Check("DrainKind follows PowerDrain", SameOrder<PowerDrain, DrainKind>(null));
-        ok &= Check("the plan limits equal MissionPlan's",
-            MissionRoutes.MinCruiseSpeedC == MissionPlan.MIN_CRUISE_SPEED_C
-            && MissionRoutes.MaxCruiseSpeedC == MissionPlan.MAX_CRUISE_SPEED_C
-            && MissionRoutes.DefaultStaySeconds == MissionPlan.DEFAULT_STAY_SECONDS);
+        ok &= Check("the plan limits equal VehicleMissionPlan's",
+            MissionRoutes.MinCruiseSpeedC == VehicleMissionPlan.MIN_CRUISE_SPEED_C
+            && MissionRoutes.MaxCruiseSpeedC == VehicleMissionPlan.MAX_CRUISE_SPEED_C
+            && MissionRoutes.DefaultStaySeconds == VehicleMissionPlan.DEFAULT_STAY_SECONDS);
         return ok;
     }
 
@@ -82,7 +82,7 @@ public sealed class MissionCoreTest : IHarnessTest
     }
 
     // For every body the stock picker lists, every arrival and both trips, the route timing equals
-    // MissionTiming.Compute of the same plan launched from the home body; low orbit too.
+    // VehicleMissionTiming.Compute of the same plan launched from the home body; low orbit too.
     private static bool CheckTiming(Astronomical home)
     {
         bool ok = true;
@@ -101,12 +101,12 @@ public sealed class MissionCoreTest : IHarnessTest
             {
                 foreach (bool ret in new[] { true, false })
                 {
-                    var plan = new MissionPlan
+                    var plan = new VehicleMissionPlan
                     {
-                        Destination = MissionDestination.Body,
+                        Destination = VehicleMissionDestination.Body,
                         BodyId = body.Id,
                         Arrival = MissionReader.ToGame(arrival),
-                        Trip = ret ? MissionTrip.Return : MissionTrip.OneWay,
+                        Trip = ret ? VehicleMissionTrip.Return : VehicleMissionTrip.OneWay,
                         Stay = new UniverseTime(3.0 * Day),
                         CruiseSpeedC = 0.1,
                     };
@@ -118,10 +118,10 @@ public sealed class MissionCoreTest : IHarnessTest
 
         foreach (bool ret in new[] { true, false })
         {
-            var lowOrbit = new MissionPlan
+            var lowOrbit = new VehicleMissionPlan
             {
-                Destination = MissionDestination.LowOrbit,
-                Trip = ret ? MissionTrip.Return : MissionTrip.OneWay,
+                Destination = VehicleMissionDestination.LowOrbit,
+                Trip = ret ? VehicleMissionTrip.Return : VehicleMissionTrip.OneWay,
                 Stay = new UniverseTime(3.0 * Day),
             };
             ok &= CompareTiming(home, home, lowOrbit, RouteArrival.Orbit, ret);
@@ -149,14 +149,14 @@ public sealed class MissionCoreTest : IHarnessTest
         return Check($"a route from '{star.Id}' to the home body has no mission time", times.Status == MissionTimesStatus.Unknown);
     }
 
-    private static bool CompareTiming(Astronomical home, Astronomical body, MissionPlan plan, RouteArrival arrival, bool ret)
+    private static bool CompareTiming(Astronomical home, Astronomical body, VehicleMissionPlan plan, RouteArrival arrival, bool ret)
     {
-        MissionLegs stock = MissionTiming.Compute(plan, (IParentBody)home);
+        VehicleMissionLegs stock = VehicleMissionTiming.Compute(plan, (IParentBody)home);
         MissionTimes ours = MissionTimingBridge.Compute(home, body, arrival, ret, plan.Stay.Seconds(), plan.CruiseSpeedC);
         MissionTimesStatus expected = stock.Status switch
         {
-            MissionLegsStatus.Planned => MissionTimesStatus.Planned,
-            MissionLegsStatus.FlybyReturnUnavailable => MissionTimesStatus.FlybyReturnUnavailable,
+            VehicleMissionLegsStatus.Planned => MissionTimesStatus.Planned,
+            VehicleMissionLegsStatus.FlybyReturnUnavailable => MissionTimesStatus.FlybyReturnUnavailable,
             _ => MissionTimesStatus.Unknown,
         };
         bool same = ours.Status == expected;
@@ -166,7 +166,7 @@ public sealed class MissionCoreTest : IHarnessTest
                 && Near(ours.StaySeconds, stock.Stay.Seconds())
                 && Near(ours.BackSeconds, stock.Back.Seconds())
                 && Near(ours.ReturnWaitSeconds, stock.ReturnWait.Seconds())
-                && ours.Interstellar == MissionTiming.IsInterstellar((IParentBody)home, (IParentBody)body);
+                && ours.Interstellar == VehicleMissionTiming.IsInterstellar((IParentBody)home, (IParentBody)body);
         }
         if (!same)
         {
@@ -215,7 +215,7 @@ public sealed class MissionCoreTest : IHarnessTest
     }
 
     // The verdict equals a direct run of the stock sequence (cleared list, the flight variant of
-    // LifeSupport.ComputeZoneForecasts, MissionSupplies.Compute, FindShortest) for short and long
+    // LifeSupport.ComputeZoneForecasts, VehicleMissionSupplies.Compute, FindShortest) for short and long
     // missions.
     private static bool CheckSupplies(Vehicle vehicle, Astronomical home)
     {
@@ -281,15 +281,15 @@ public sealed class MissionCoreTest : IHarnessTest
     {
         ReadOnlySpan<HabitatZone> zones = tree.EnsureHabitatZones();
         var forecasts = new List<LifeSupportForecast>();
-        var missions = new List<ZoneMission>();
-        MissionLegs legs = MissionLegs.FromSeconds(MissionLegsStatus.Planned,
+        var missions = new List<ZoneVehicleMission>();
+        VehicleMissionLegs legs = VehicleMissionLegs.FromSeconds(VehicleMissionLegsStatus.Planned,
             times.OutSeconds, times.StaySeconds, times.BackSeconds, times.ReturnWaitSeconds);
         LifeSupport.ComputeZoneForecasts(tree, tree.Moles.States, null, seatsWhenUnassigned: false, LifeSupport.GetFlightAir(tree), forecasts);
-        MissionSupplies.Compute(tree, zones, forecasts, in legs, missions);
-        int i = MissionSupplies.FindShortest(missions);
+        VehicleMissionSupplies.Compute(tree, zones, forecasts, in legs, missions);
+        int i = VehicleMissionSupplies.FindShortest(missions);
         if (i < 0)
             return null;
-        return new SupplyVerdict(missions[i].Verdict == MissionSupplyVerdict.Short, (SupplyKind)(byte)missions[i].FirstSupply,
+        return new SupplyVerdict(missions[i].Verdict == VehicleMissionSupplyVerdict.Short, (SupplyKind)(byte)missions[i].FirstSupply,
             missions[i].ShortBy.Seconds(), i + 1, zones.Length);
     }
 
@@ -305,11 +305,11 @@ public sealed class MissionCoreTest : IHarnessTest
     private static bool CheckWrite(Vehicle vehicle, Astronomical home)
     {
         PartTree tree = vehicle.Parts;
-        MissionPlan? original = tree.Mission?.Clone();
+        VehicleMissionPlan? original = tree.VehicleMission?.Clone();
         Astronomical? target = null;
         foreach (Astronomical body in PickerBodies((IParentBody)home))
         {
-            if (!MissionTiming.IsInterstellar((IParentBody)home, (IParentBody)body) && ChainIsBound((IParentBody)body))
+            if (!VehicleMissionTiming.IsInterstellar((IParentBody)home, (IParentBody)body) && ChainIsBound((IParentBody)body))
             {
                 target = body;
                 break;
@@ -335,36 +335,36 @@ public sealed class MissionCoreTest : IHarnessTest
                 && MissionWriter.RefusalFor(home, RouteEnd.Flyby, (IParentBody)home) != null);
             ok &= Check("the home body read is the system's", ReferenceEquals(MissionReader.HomeBody(), home));
 
-            tree.Mission = CompletedReturn(home.Id);
+            tree.VehicleMission = CompletedReturn(home.Id);
             MissionWrite body = MissionRoutes.PlanFor(target.Id, homeId, RouteEnd.Orbit, true, false, 3.0 * Day, 0.1);
             ok &= CheckOneWrite("a body with orbit and return", host, body,
                 new MissionSnapshot(MissionGoal.Body, target.Id, RouteArrival.Orbit, true, 3.0 * Day, 0.2, false, false));
 
-            tree.Mission = CompletedReturn(target.Id);
+            tree.VehicleMission = CompletedReturn(target.Id);
             MissionWrite lowOrbit = MissionRoutes.PlanFor(home.Id, homeId, RouteEnd.Orbit, false, false, Day, 0.1);
             ok &= CheckOneWrite("low orbit", host, lowOrbit,
                 new MissionSnapshot(MissionGoal.LowOrbit, "", RouteArrival.Orbit, false, Day, 0.2, false, false));
 
-            tree.Mission = null;
+            tree.VehicleMission = null;
             MissionWrite landing = MissionRoutes.PlanFor(target.Id, homeId, RouteEnd.Surface, true, false, 2.0 * Day, 0.1);
             ok &= CheckOneWrite("a body onto a vessel without a mission", host, landing,
                 new MissionSnapshot(MissionGoal.Body, target.Id, RouteArrival.Land, true, 2.0 * Day, 0.1, false, false));
         }
         finally
         {
-            tree.Mission = original;
+            tree.VehicleMission = original;
         }
         return ok;
     }
 
-    private static MissionPlan CompletedReturn(string bodyId)
+    private static VehicleMissionPlan CompletedReturn(string bodyId)
     {
-        return new MissionPlan
+        return new VehicleMissionPlan
         {
-            Destination = MissionDestination.Body,
+            Destination = VehicleMissionDestination.Body,
             BodyId = bodyId,
-            Arrival = MissionArrival.Land,
-            Trip = MissionTrip.Return,
+            Arrival = VehicleMissionArrival.Land,
+            Trip = VehicleMissionTrip.Return,
             Stay = new UniverseTime(4.0 * Day),
             Custom = true,
             CruiseSpeedC = 0.2,
@@ -377,12 +377,12 @@ public sealed class MissionCoreTest : IHarnessTest
     private static bool CheckOneWrite(string what, MissionHost host, MissionWrite plan, MissionSnapshot expected)
     {
         bool written = MissionWriter.Write(in host, in plan);
-        MissionPlan? mission = host.Tree.Mission;
+        VehicleMissionPlan? mission = host.Tree.VehicleMission;
         MissionSnapshot? read = MissionReader.Read(host.Tree);
         bool ok = written && mission != null
             && mission.BodyId == expected.BodyId
-            && mission.Arrival == (MissionArrival)expected.Arrival
-            && mission.Trip == (expected.Return ? MissionTrip.Return : MissionTrip.OneWay)
+            && mission.Arrival == (VehicleMissionArrival)expected.Arrival
+            && mission.Trip == (expected.Return ? VehicleMissionTrip.Return : VehicleMissionTrip.OneWay)
             && read is { } r
             && r.Destination == expected.Destination
             && r.BodyId == expected.BodyId
@@ -391,7 +391,7 @@ public sealed class MissionCoreTest : IHarnessTest
             && Near(r.StaySeconds, expected.StaySeconds)
             && Near(r.CruiseSpeedC, expected.CruiseSpeedC)
             && !r.Custom && !r.Arrived
-            && MissionPicker.ComputeLegs(mission).Status == MissionLegsStatus.Planned;
+            && VehicleMissionPicker.ComputeLegs(mission).Status == VehicleMissionLegsStatus.Planned;
         ok = Check($"the flight write of {what} reads back as written and plans in stock", ok);
         ok &= Check($"the flight write of {what} clears mission progress",
             mission != null && !mission.ArrivedAt.HasValue && !mission.LeftAt.HasValue && !mission.ReturnedAt.HasValue);
@@ -450,7 +450,7 @@ public sealed class MissionCoreTest : IHarnessTest
         return null;
     }
 
-    // The bodies MissionPicker.DrawDestinationOptions lists: under each parent of the home root,
+    // The bodies VehicleMissionPicker.DrawDestinationOptions lists: under each parent of the home root,
     // every star and every body on a bound orbit other than the home body, then the root star of
     // every other system with its children (or the children of a root that is no star).
     internal static List<Astronomical> PickerBodies(IParentBody home)

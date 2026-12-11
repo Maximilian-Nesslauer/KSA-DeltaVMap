@@ -303,7 +303,7 @@ public sealed class StockPlannerKeysTest : IHarnessTest
             {
                 Type = hohmann,
                 Source = new TransferObject(vehicle),
-                Destination = new TransferObject(-1),
+                Destination = TransferObject.None,
                 Entry = null,
                 PickMissionDestination = false,
                 ResetTarget = false
@@ -392,16 +392,17 @@ public sealed class StockPlannerKeysTest : IHarnessTest
         return ok;
     }
 
-    // A destination index past the end of the system, as after a vessel was removed, with the plan
-    // type already set and a new source, so the source write runs SetTransferInfo. Stock's
-    // TransferPlanner.Destination throws on that index, so the bridge must clear it first.
+    // A source and a destination whose bodies are gone, as after a vessel was removed, with the plan
+    // type already set, so the source write runs SetTransferInfo. TransferObject.Body gives null
+    // for a body that is gone, so such a selection reads as none, here written as
+    // TransferObject.None.
     private static bool CheckStaleDestination(CelestialSystem system, Vehicle vehicle, Astronomical destination,
         StockPlannerBridge.PlannerState start, TransferType interstellar, string label)
     {
         StockPlannerBridge.PlannerState stale = start with
         {
-            Source = new TransferObject(-1),
-            Destination = new TransferObject(system.Count + 3),
+            Source = TransferObject.None,
+            Destination = TransferObject.None,
             Calculated = true
         };
 

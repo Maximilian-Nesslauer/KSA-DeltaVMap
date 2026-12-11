@@ -11,7 +11,7 @@ namespace DeltaVMap.Core;
 // player's own picks in that window produce. The plan type, source and destination are private
 // statics of TransferPlanner, so each is bound by name once, here, and these keys are what a game
 // update has to re-check (README, game update maintenance): the fields below, including
-// _pickMissionDestination and _resetTarget, SetTransferInfo, the list entries looked up by value,
+// _pickVehicleMissionDestination and _resetTarget, SetTransferInfo, the list entries looked up by value,
 // and the frame order described next.
 //
 // Every write mirrors stock, in the order of one stock frame. A type change runs what
@@ -34,10 +34,10 @@ namespace DeltaVMap.Core;
 // still ends in the state that pick ends in.
 //
 // When the window appears, or its source is N/A, stock arms the private
-// TransferPlanner._pickMissionDestination. Only the Hohmann branch of
+// TransferPlanner._pickVehicleMissionDestination. Only the Hohmann branch of
 // TransferPlanner.DrawPlanWindow consumes it, in the same draw, through
-// TransferPlanner.PickMissionDestination, which replaces the destination with the vessel's
-// mission destination when stock lists it (MissionTransfer.FindDestinationId: the Life Support
+// TransferPlanner.PickVehicleMissionDestination, which replaces the destination with the vessel's
+// mission destination when stock lists it (VehicleMissionTransfer.FindDestinationId: the Life Support
 // rule is on and the mission goes to a body and is not custom). The interstellar preselect is not
 // affected, because the interstellar branch never reads the flag. The flag stays armed then, so a
 // later switch of PLAN TYPE to Hohmann in stock picks the mission destination, as after any
@@ -54,15 +54,9 @@ namespace DeltaVMap.Core;
 // next frame, before stock draws the window again. The keys only the Hohmann preselect needs are
 // kept apart, so their loss leaves the interstellar preselect working.
 //
-// A TransferObject keeps only an index into the current system, and TransferObject.Body (with
-// GetKey over it) throws an ArgumentOutOfRangeException in CelestialSystem.GetIndex once that
-// index is past the end, after a vessel was removed or a smaller save was loaded. Stock resets
-// neither selection then (TransferPlanner.ResetPlanner keeps both). KeyOf and BodyOf read such an
-// index as none. The bridge writes a new source before anything reads the old one, but the
-// TransferPlanner.Destination getter in SetTransferInfo reads the destination, so a stale
-// destination is cleared after the type write and before the source write, with the writes of
-// stock's own destination reset. Stock's next draw then picks its first entry, as for no
-// destination, where it would have thrown on the stale index itself.
+// A TransferObject keeps the hash of its body, and TransferObject.Body gives null once that body
+// is gone (a vessel removed, another save loaded), so a selection of a removed body reads as none
+// and stock's next draw picks its first entry, as for no destination.
 internal static class StockPlannerBridge
 {
     internal const string InterstellarKey = "Interstellar";
@@ -94,7 +88,7 @@ internal static class StockPlannerBridge
     private static readonly AccessTools.FieldRef<bool>? TransferBeingCalculatedRef = Bind<bool>("_transferBeingCalculated");
     private static readonly AccessTools.FieldRef<bool>? InterstellarDepartureFailedRef = Bind<bool>("_interstellarDepartureFailed");
     private static readonly AccessTools.FieldRef<CancellationTokenSource?>? CancellationRef = Bind<CancellationTokenSource?>("cts");
-    private static readonly AccessTools.FieldRef<bool>? PickMissionDestinationRef = Bind<bool>("_pickMissionDestination", MissingHohmann);
+    private static readonly AccessTools.FieldRef<bool>? PickMissionDestinationRef = Bind<bool>("_pickVehicleMissionDestination", MissingHohmann);
     private static readonly AccessTools.FieldRef<bool>? ResetTargetRef = Bind<bool>("_resetTarget", MissingHohmann);
     private static readonly Action? SetTransferInfo = BindSetTransferInfo();
 
@@ -180,7 +174,6 @@ internal static class StockPlannerBridge
         if (Missing.Count > 0 || !TryFindType(InterstellarKey, out TransferType interstellar) || !TryFindTimeUnit(TimeUnit.Years, out TimeObject years))
             return false;
         SelectType(interstellar, years);
-        ClearStaleDestination();
         SelectSource(vehicle);
         Astronomical? destination = StockDestination(vehicle, departureRoot, destinationStar);
         if (destination != null)
@@ -198,7 +191,6 @@ internal static class StockPlannerBridge
         if (!IsHohmannAvailable || !TryFindType(HohmannKey, out TransferType hohmann) || !TryFindTimeUnit(TimeUnit.Minutes, out TimeObject minutes))
             return false;
         SelectType(hohmann, minutes);
-        ClearStaleDestination();
         SelectSource(vehicle);
         // Stock then shows its first entry, or the mission destination, as when the player opens
         // it, and the button's hint has said to pick the destination there.
@@ -319,7 +311,7 @@ internal static class StockPlannerBridge
         TransferTypeRef!() = type;
         TransferCalculatedRef!() = false;
         CancelCalculation();
-        DestinationBodyRef!() = new TransferObject(-1);
+        DestinationBodyRef!() = TransferObject.None;
         SelectedEntryRef!() = null;
         SelectedTimeUnitRef!() = unit;
         SetTransferInfo!();
@@ -358,47 +350,14 @@ internal static class StockPlannerBridge
     {
         if (BodyOf(DestinationBodyRef!()) is not StellarBody star || IsListed(vehicle, star))
             return;
-        DestinationBodyRef!() = new TransferObject(-1);
+        DestinationBodyRef!() = TransferObject.None;
         TransferCalculatedRef!() = false;
     }
 
-    // The writes of stock's reset of a missing destination (TransferPlanner.DrawPlanWindow and
-    // TransferPlanner.DrawInterstellarPlan), for an index past the end of the current system.
-    private static void ClearStaleDestination()
-    {
-        if (!IsStale(DestinationBodyRef!()))
-            return;
-        DestinationBodyRef!() = new TransferObject(-1);
-        TransferCalculatedRef!() = false;
-    }
+    // The key of a stock selection as TransferObject.GetKey gives it, "N/A" for none.
+    private static string KeyOf(TransferObject selection) => selection.GetKey();
 
-    private static bool IsStale(TransferObject selection)
-    {
-        try
-        {
-            _ = selection.Body;
-            return false;
-        }
-        catch (ArgumentOutOfRangeException)
-        {
-            return true;
-        }
-    }
-
-    // The key of a stock selection as TransferObject.GetKey gives it, "N/A" for a stale index too.
-    private static string KeyOf(TransferObject selection) => BodyOf(selection)?.Id ?? "N/A";
-
-    private static Astronomical? BodyOf(TransferObject selection)
-    {
-        try
-        {
-            return selection.Body;
-        }
-        catch (ArgumentOutOfRangeException)
-        {
-            return null;
-        }
-    }
+    private static Astronomical? BodyOf(TransferObject selection) => selection.Body;
 
     private static void MarkBroken(Exception ex)
     {

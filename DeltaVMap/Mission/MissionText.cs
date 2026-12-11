@@ -11,10 +11,10 @@ internal enum MissionTone : byte { Muted, Positive, Pending, Danger }
 // A Status row carries its text in Key and leaves Value empty.
 internal readonly record struct MissionRow(MissionRowKind Kind, string Key, string Value, MissionTone Tone);
 
-// The member order of KSA.MissionSupply.
+// The member order of KSA.VehicleMissionSupply.
 internal enum SupplyKind : byte { Air, Scrubber, Water, Food }
 
-// The supply that runs out first in the zone that is shortest, as MissionSupplies.FindShortest
+// The supply that runs out first in the zone that is shortest, as VehicleMissionSupplies.FindShortest
 // picks it. Zone counts from 1.
 internal readonly record struct SupplyVerdict(bool Short, SupplyKind Supply, double ShortBySeconds, int Zone, int ZoneCount);
 
@@ -108,7 +108,7 @@ internal static class MissionText
         return (lasts, MissionTone.Positive);
     }
 
-    // ASCII names, because stock's ZoneMission.FirstName writes CO2 with a subscript digit.
+    // ASCII names, because stock's ZoneVehicleMission.FirstName writes CO2 with a subscript digit.
     public static string SupplyName(SupplyKind kind)
     {
         return kind switch
