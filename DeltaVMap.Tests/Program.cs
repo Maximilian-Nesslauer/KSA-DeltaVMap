@@ -1843,12 +1843,12 @@ static int RunMissionChecks()
 {
     int fails = 0;
     Console.WriteLine();
-    Console.WriteLine("[mission] mission route, timing text, supplies and probe power");
+    Console.WriteLine("[mission] mission route, plan steps, hand-off rules, texts and probe power");
 
     static MissionSnapshot Plan(MissionGoal goal = MissionGoal.Body, string body = "Luna", RouteArrival arrival = RouteArrival.Orbit,
         bool ret = true, bool custom = false, bool arrived = false)
     {
-        return new MissionSnapshot(goal, body, arrival, ret, 86400.0, 0.1, custom, arrived);
+        return new MissionSnapshot(goal, body, arrival, ret, 0.1, custom, arrived);
     }
 
     fails += Check("a body landing with return asks for the surface and the return",
@@ -1941,6 +1941,8 @@ static int RunMissionChecks()
         MissionRoutes.KeyOf(treeA, null) == new MissionKey(treeA, MissionGoal.None, "", RouteArrival.Orbit, false, false, false, false)
         && MissionRoutes.KeyOf(treeA, null) != MissionRoutes.KeyOf(treeB, null));
 
+    fails += RunMissionStepChecks();
+
     var landGoal = new MissionRouteGoal("Luna", RouteEnd.Surface, true, false);
     var flybyGoal = new MissionRouteGoal("Luna", RouteEnd.Flyby, true, false);
     fails += Check("the exact route is the mission route", MissionRoutes.IsMissionRoute(landGoal, RouteEnd.Surface, "Luna", RouteEnd.Surface, true));
@@ -1956,87 +1958,61 @@ static int RunMissionChecks()
     fails += Check("another body is not the mission route", !MissionRoutes.IsMissionRoute(landGoal, RouteEnd.Surface, "Mars", RouteEnd.Surface, true));
     fails += Check("no goal is no mission route", !MissionRoutes.IsMissionRoute(null, null, "Luna", RouteEnd.Surface, true));
 
-    fails += Check("the home body writes low orbit",
-        MissionRoutes.PlanFor("Earth", "Earth", RouteEnd.Surface, true, false, 3600.0, 0.1) == new MissionWrite(MissionGoal.LowOrbit, "", RouteArrival.Orbit, true, 3600.0, null));
+    fails += Check("the start body writes low orbit",
+        MissionRoutes.PlanFor("Earth", "Earth", RouteEnd.Surface, true, false, 0.1) == new MissionWrite(MissionGoal.LowOrbit, "", RouteArrival.Orbit, true, null));
     fails += Check("an in-system route writes no cruise speed",
-        MissionRoutes.PlanFor("Luna", "Earth", RouteEnd.Surface, false, false, 3600.0, 0.3) == new MissionWrite(MissionGoal.Body, "Luna", RouteArrival.Land, false, 3600.0, null));
-    fails += Check("a flyby route writes a flyby", MissionRoutes.PlanFor("Luna", "Earth", RouteEnd.Flyby, true, false, 0.0, 0.1).Arrival == RouteArrival.Flyby);
-    fails += Check("a slow cruise is clamped up", MissionRoutes.PlanFor("Star", "Earth", RouteEnd.Orbit, true, true, 0.0, 1e-6).CruiseSpeedC == MissionRoutes.MinCruiseSpeedC);
-    fails += Check("a fast cruise is clamped down", MissionRoutes.PlanFor("Star", "Earth", RouteEnd.Orbit, true, true, 0.0, 0.99).CruiseSpeedC == MissionRoutes.MaxCruiseSpeedC);
-    fails += Check("a NaN cruise keeps the plan's cruise speed", MissionRoutes.PlanFor("Star", "Earth", RouteEnd.Orbit, true, true, 0.0, double.NaN).CruiseSpeedC == null);
-    fails += Check("a negative stay is zero", MissionRoutes.PlanFor("Luna", "Earth", RouteEnd.Orbit, true, false, -5.0, 0.1).StaySeconds == 0.0);
-    fails += Check("a NaN or infinite stay is the stock default",
-        MissionRoutes.PlanFor("Luna", "Earth", RouteEnd.Orbit, true, false, double.NaN, 0.1).StaySeconds == MissionRoutes.DefaultStaySeconds
-        && MissionRoutes.PlanFor("Luna", "Earth", RouteEnd.Orbit, true, false, double.PositiveInfinity, 0.1).StaySeconds == MissionRoutes.DefaultStaySeconds);
+        MissionRoutes.PlanFor("Luna", "Earth", RouteEnd.Surface, false, false, 0.3) == new MissionWrite(MissionGoal.Body, "Luna", RouteArrival.Land, false, null));
+    fails += Check("a flyby route writes a flyby", MissionRoutes.PlanFor("Luna", "Earth", RouteEnd.Flyby, true, false, 0.1).Arrival == RouteArrival.Flyby);
+    fails += Check("a slow cruise is clamped up", MissionRoutes.PlanFor("Star", "Earth", RouteEnd.Orbit, true, true, 1e-6).CruiseSpeedC == MissionRoutes.MinCruiseSpeedC);
+    fails += Check("a fast cruise is clamped down", MissionRoutes.PlanFor("Star", "Earth", RouteEnd.Orbit, true, true, 0.99).CruiseSpeedC == MissionRoutes.MaxCruiseSpeedC);
+    fails += Check("a NaN cruise keeps the plan's cruise speed", MissionRoutes.PlanFor("Star", "Earth", RouteEnd.Orbit, true, true, double.NaN).CruiseSpeedC == null);
+    fails += Check("without a start body every target is a body", MissionRoutes.PlanFor("Earth", null, RouteEnd.Orbit, true, false, 0.1).Destination == MissionGoal.Body);
     fails += Check("the arrival follows the route end",
         MissionRoutes.ArrivalOf(RouteEnd.Surface) == RouteArrival.Land && MissionRoutes.ArrivalOf(RouteEnd.Flyby) == RouteArrival.Flyby
         && MissionRoutes.ArrivalOf(RouteEnd.Orbit) == RouteArrival.Orbit);
 
+    fails += Check("REPLACE MISSION is offered without a plan and for a plan that is not edited",
+        PlannerHandoffRules.CanReplace(false, false) && PlannerHandoffRules.CanReplace(true, false) && !PlannerHandoffRules.CanReplace(true, true));
+    fails += Check("ADD AS STOP needs a plan that goes somewhere and a target other than the start",
+        PlannerHandoffRules.CanAddStop(true, true, false)
+        && !PlannerHandoffRules.CanAddStop(false, true, false)
+        && !PlannerHandoffRules.CanAddStop(true, false, false)
+        && !PlannerHandoffRules.CanAddStop(true, true, true));
+    fails += Check("the editor never starts from here",
+        !PlannerHandoffRules.StartsFromHere(false, false, true, false) && !PlannerHandoffRules.StartsFromHere(false, true, true, false));
+    fails += Check("in flight a new plan and a plan from the ground start from here",
+        PlannerHandoffRules.StartsFromHere(true, false, true, false) && PlannerHandoffRules.StartsFromHere(true, true, true, false));
+    fails += Check("in flight a plan from orbit keeps its start",
+        !PlannerHandoffRules.StartsFromHere(true, true, false, false));
+    fails += Check("an edited plan keeps its start, because a start from here writes the quick plan again",
+        !PlannerHandoffRules.StartsFromHere(true, true, true, true));
+
     const double day = 86400.0;
-    var rows = new List<MissionRow>();
-    static string Keys(List<MissionRow> list) => string.Join("|", list.ConvertAll(r => r.Key));
-
-    MissionText.TimeRows(new MissionTimes(MissionTimesStatus.Planned, 4 * day, 30 * day, 4 * day, 20 * day, 3 * day, false), rows);
-    fails += Check("a planned return lists out, stay, return window, back, total and both notes",
-        Keys(rows) == "OUT|STAY|RETURN WINDOW|BACK|TOTAL|THE STAY WAITS FOR THE NEXT RETURN WINDOW|HOHMANN TRANSFER TIMES");
-    fails += Check("the readouts are durations",
-        rows[0].Value == "4.0 d" && rows[1].Value == "30.0 d" && rows[2].Value == "20.0 d after arrival" && rows[4].Value == "38.0 d"
-        && rows[0].Kind == MissionRowKind.Readout && rows[5].Kind == MissionRowKind.Status);
-    bool noPercent = true;
-    foreach (MissionRow row in rows)
-        noPercent &= !row.Key.Contains('%') && !row.Value.Contains('%');
-    MissionText.TimeRows(new MissionTimes(MissionTimesStatus.Planned, 4 * day, 3 * day, 0.0, 0.0, 3 * day, false), rows);
-    fails += Check("a one-way plan has no back and no wait note", Keys(rows) == "OUT|STAY|TOTAL|HOHMANN TRANSFER TIMES");
-    MissionText.TimeRows(new MissionTimes(MissionTimesStatus.Planned, 4 * day, 0.0, 4 * day, 0.0, 0.0, false), rows);
-    fails += Check("zero legs are hidden", Keys(rows) == "OUT|BACK|TOTAL|HOHMANN TRANSFER TIMES");
-    MissionText.TimeRows(new MissionTimes(MissionTimesStatus.Planned, 0.0, day, 0.0, 0.0, day, false), rows);
-    fails += Check("no transfer note without an outbound leg", Keys(rows) == "STAY|TOTAL");
-    MissionText.TimeRows(new MissionTimes(MissionTimesStatus.Planned, 10 * 365.25 * day, 0.0, 10 * 365.25 * day, 0.0, 0.0, true), rows);
-    fails += Check("an interstellar plan names the straight line", rows[^1].Key == "STRAIGHT LINE AT CRUISE SPEED");
-    MissionText.TimeRows(new MissionTimes(MissionTimesStatus.FlybyReturnUnavailable, 4 * day, 0.0, 0.0, 20 * day, 0.0, false), rows);
-    fails += Check("a flyby return that is not possible says so",
-        Keys(rows) == "OUT|A FLYBY CANNOT COME STRAIGHT BACK: PICK ORBIT, LAND OR ONE WAY" && rows[1].Tone == MissionTone.Pending);
-    foreach (MissionRow row in rows)
-        noPercent &= !row.Key.Contains('%') && !row.Value.Contains('%');
-    MissionText.TimeRows(MissionTimes.Unknown, rows);
-    fails += Check("an unknown timing says so", Keys(rows) == "NO MISSION TIME FOR THIS ROUTE");
-    fails += Check("no timing text holds a percent sign", noPercent);
-
-    fails += Check("enough supplies", MissionText.SupplyLine(new SupplyVerdict(false, SupplyKind.Food, 0.0, 1, 1)) == ("SUPPLIES ENOUGH", MissionTone.Positive));
-    fails += Check("short in the only zone",
-        MissionText.SupplyLine(new SupplyVerdict(true, SupplyKind.Water, 2 * day, 1, 1)) == ("WATER SHORT BY 2.0 d", MissionTone.Danger));
-    fails += Check("short in one of several zones",
-        MissionText.SupplyLine(new SupplyVerdict(true, SupplyKind.Food, 3600.0 * 5, 2, 3)) == ("FOOD SHORT BY 5.0 h, ZONE 2", MissionTone.Danger));
-    fails += Check("the scrubber name is ASCII",
-        MissionText.SupplyLine(new SupplyVerdict(true, SupplyKind.Scrubber, day, 1, 1)).Text == "CO2 SCRUBBER SHORT BY 1.0 d"
-        && MissionText.SupplyName(SupplyKind.Air) == "AIR");
-
     static ProbeReading Probe(ProbeState state, DrainKind drain = DrainKind.Draining, double remaining = 0.0) => new(state, drain, remaining);
-    fails += Check("no probe core shows nothing", MissionText.ProbeLine(Probe(ProbeState.None), null).Text.Length == 0);
+    fails += Check("no probe core shows nothing", MissionText.ProbeLine(Probe(ProbeState.None)).Text.Length == 0);
     fails += Check("the probe core states",
-        MissionText.ProbeLine(Probe(ProbeState.Failed), null) == ("PROBE CORE FAILED", MissionTone.Danger)
-        && MissionText.ProbeLine(Probe(ProbeState.SwitchedOff), null) == ("PROBE CORE SWITCHED OFF", MissionTone.Pending)
-        && MissionText.ProbeLine(Probe(ProbeState.StormStandby), null) == ("PROBE CORE IN STORM STANDBY", MissionTone.Pending)
-        && MissionText.ProbeLine(Probe(ProbeState.Rebooting), null) == ("PROBE CORE REBOOTING", MissionTone.Pending)
-        && MissionText.ProbeLine(Probe(ProbeState.Unpowered), null) == ("PROBE CORE UNPOWERED", MissionTone.Danger));
+        MissionText.ProbeLine(Probe(ProbeState.Failed)) == ("PROBE CORE FAILED", MissionTone.Danger)
+        && MissionText.ProbeLine(Probe(ProbeState.SwitchedOff)) == ("PROBE CORE SWITCHED OFF", MissionTone.Pending)
+        && MissionText.ProbeLine(Probe(ProbeState.StormStandby)) == ("PROBE CORE IN STORM STANDBY", MissionTone.Pending)
+        && MissionText.ProbeLine(Probe(ProbeState.Rebooting)) == ("PROBE CORE REBOOTING", MissionTone.Pending)
+        && MissionText.ProbeLine(Probe(ProbeState.Unpowered)) == ("PROBE CORE UNPOWERED", MissionTone.Danger));
     fails += Check("a probe core without a battery",
-        MissionText.ProbeLine(Probe(ProbeState.Powered, DrainKind.NoBattery), 10 * day) == ("PROBE CORE HAS NO BATTERY, IT LIVES ON ITS POWER SUPPLY", MissionTone.Pending));
-    fails += Check("empty probe batteries", MissionText.ProbeLine(Probe(ProbeState.Powered, DrainKind.Empty), 10 * day) == ("PROBE BATTERIES EMPTY", MissionTone.Danger));
+        MissionText.ProbeLine(Probe(ProbeState.Powered, DrainKind.NoBattery)) == ("PROBE CORE HAS NO BATTERY, IT LIVES ON ITS POWER SUPPLY", MissionTone.Pending));
+    fails += Check("empty probe batteries", MissionText.ProbeLine(Probe(ProbeState.Powered, DrainKind.Empty)) == ("PROBE BATTERIES EMPTY", MissionTone.Danger));
     fails += Check("probe power that does not drain",
-        MissionText.ProbeLine(Probe(ProbeState.Powered, DrainKind.NotDraining, double.PositiveInfinity), 10 * day) == ("PROBE POWER NOT DRAINING", MissionTone.Positive)
-        && MissionText.ProbeLine(Probe(ProbeState.Powered, DrainKind.Draining, double.PositiveInfinity), 10 * day).Text == "PROBE POWER NOT DRAINING");
-    fails += Check("probe power shorter than the mission",
-        MissionText.ProbeLine(Probe(ProbeState.Powered, DrainKind.Draining, 2 * day), 10 * day) == ("PROBE POWER LASTS 2.0 d OF 10.0 d", MissionTone.Danger));
-    fails += Check("probe power longer than the mission",
-        MissionText.ProbeLine(Probe(ProbeState.Powered, DrainKind.Draining, 20 * day), 10 * day) == ("PROBE POWER LASTS 20.0 d", MissionTone.Positive));
-    fails += Check("probe power without a mission time",
-        MissionText.ProbeLine(Probe(ProbeState.Powered, DrainKind.Draining, 20 * day), null) == ("PROBE POWER LASTS 20.0 d", MissionTone.Muted));
+        MissionText.ProbeLine(Probe(ProbeState.Powered, DrainKind.NotDraining, double.PositiveInfinity)) == ("PROBE POWER NOT DRAINING", MissionTone.Positive)
+        && MissionText.ProbeLine(Probe(ProbeState.Powered, DrainKind.Draining, double.PositiveInfinity)).Text == "PROBE POWER NOT DRAINING");
+    fails += Check("probe power that drains is a plain line",
+        MissionText.ProbeLine(Probe(ProbeState.Powered, DrainKind.Draining, 20 * day)) == ("PROBE POWER LASTS 20.0 d", MissionTone.Muted));
 
     fails += Check("the mission summaries",
         MissionText.Summary(new MissionRouteGoal("Luna", RouteEnd.Surface, true, false), RouteArrival.Land, false) == "LUNA, LAND, RETURN"
         && MissionText.Summary(new MissionRouteGoal("Luna", RouteEnd.Flyby, false, false), RouteArrival.Flyby, false) == "LUNA, FLYBY, ONE WAY"
         && MissionText.Summary(new MissionRouteGoal("Earth", RouteEnd.Orbit, false, true), RouteArrival.Orbit, false) == "BACK TO EARTH"
         && MissionText.Summary(new MissionRouteGoal("Earth", RouteEnd.Orbit, true, false), RouteArrival.Orbit, true) == "EARTH LOW ORBIT, RETURN");
+    fails += Check("a stop of several names its number",
+        MissionText.Summary(new MissionRouteGoal("Mars", RouteEnd.Orbit, false, false), RouteArrival.Orbit, false, 1, 2) == "MARS, ORBIT, STOP 1 OF 2"
+        && MissionText.Summary(new MissionRouteGoal("Mars", RouteEnd.Orbit, true, false), RouteArrival.Orbit, false, 1, 1) == "MARS, ORBIT, RETURN");
 
     fails += Check("no battery wins over a covered draw", PowerMath.Forecast(false, 100.0, 1.0, 5.0) == (DrainKind.NoBattery, 0.0));
     fails += Check("a covered draw does not drain", PowerMath.Forecast(true, 100.0, 5.0, 5.0) == (DrainKind.NotDraining, double.PositiveInfinity));
@@ -2045,6 +2021,142 @@ static int RunMissionChecks()
     fails += Check("a draining battery lasts charge over net draw", PowerMath.Forecast(true, 1000.0, 15.0, 5.0) == (DrainKind.Draining, 100.0));
 
     Console.WriteLine(fails == 0 ? "  mission: OK" : $"  mission: {fails} FAIL");
+    return fails;
+}
+
+// The goal of a plan from its steps. The step lists are the ones stock's
+// VehicleMissionSteps.WriteQuickPlan and InsertDestination write for Earth (with air) as the home
+// body, which the harness checks against stock.
+static int RunMissionStepChecks()
+{
+    int fails = 0;
+    const MissionStepKind Launch = MissionStepKind.Launch;
+    const MissionStepKind Transfer = MissionStepKind.Transfer;
+    const MissionStepKind Capture = MissionStepKind.Capture;
+    const MissionStepKind Land = MissionStepKind.Land;
+    const MissionStepKind Stay = MissionStepKind.Stay;
+    const MissionStepKind Flyby = MissionStepKind.Flyby;
+
+    static List<MissionStepView> Steps(params (MissionStepKind Kind, string Body)[] steps)
+    {
+        var list = new List<MissionStepView>();
+        foreach ((MissionStepKind kind, string body) in steps)
+            list.Add(new MissionStepView(kind, body, false));
+        return list;
+    }
+    // The first count steps are finished.
+    static List<MissionStepView> Done(List<MissionStepView> steps, int count)
+    {
+        var list = new List<MissionStepView>(steps);
+        for (int i = 0; i < count; i++)
+            list[i] = list[i] with { Done = true };
+        return list;
+    }
+    static MissionStepGoal Next(List<MissionStepView> steps, string start = "Earth", string ret = "Earth") => MissionSteps.NextGoal(steps, start, ret);
+
+    List<MissionStepView> orbitReturn = Steps((Launch, "Earth"), (Transfer, "Luna"), (Capture, "Luna"), (Stay, "Luna"), (Transfer, "Earth"), (Land, "Earth"));
+    List<MissionStepView> landReturn = Steps((Launch, "Earth"), (Transfer, "Luna"), (Capture, "Luna"), (Land, "Luna"), (Stay, "Luna"), (Launch, "Luna"),
+        (Transfer, "Earth"), (Land, "Earth"));
+    List<MissionStepView> flybyOneWay = Steps((Launch, "Earth"), (Transfer, "Luna"), (Flyby, "Luna"));
+    List<MissionStepView> flybyReturn = Steps((Launch, "Earth"), (Transfer, "Luna"), (Flyby, "Luna"), (Transfer, "Earth"), (Land, "Earth"));
+    List<MissionStepView> oneWay = Steps((Launch, "Earth"), (Transfer, "Mars"), (Capture, "Mars"), (Stay, "Mars"));
+    List<MissionStepView> lowOrbitReturn = Steps((Launch, "Earth"), (Stay, "Earth"), (Land, "Earth"));
+    List<MissionStepView> lowOrbitOneWay = Steps((Launch, "Earth"), (Stay, "Earth"));
+    List<MissionStepView> twoStops = Steps((Launch, "Earth"), (Transfer, "Luna"), (Capture, "Luna"), (Stay, "Luna"),
+        (Transfer, "Mars"), (Capture, "Mars"), (Stay, "Mars"), (Transfer, "Earth"), (Land, "Earth"));
+
+    fails += Check("steps: the trip home is the last Transfer to the return body",
+        MissionSteps.FindHomeTrip(orbitReturn, "Earth", "Earth") == 4 && MissionSteps.FindHomeTrip(twoStops, "Earth", "Earth") == 7
+        && MissionSteps.FindHomeTrip(oneWay, "Earth", "Earth") == -1 && MissionSteps.FindHomeTrip(lowOrbitReturn, "Earth", "Earth") == -1);
+    fails += Check("steps: a single Transfer to the return body is the trip home only from another start",
+        MissionSteps.FindHomeTrip(Steps((Transfer, "Earth"), (Land, "Earth")), "Earth", "Earth") == -1
+        && MissionSteps.FindHomeTrip(Steps((Transfer, "Earth"), (Land, "Earth")), "Earth", "Luna") == 0);
+
+    fails += Check("steps: an orbit with return",
+        Next(orbitReturn) == new MissionStepGoal(StepGoalKind.Stop, "Luna", RouteEnd.Orbit, true, 1, 1));
+    fails += Check("steps: a landing with return",
+        Next(landReturn) == new MissionStepGoal(StepGoalKind.Stop, "Luna", RouteEnd.Surface, true, 1, 1));
+    fails += Check("steps: a flyby one way and with return",
+        Next(flybyOneWay) == new MissionStepGoal(StepGoalKind.Stop, "Luna", RouteEnd.Flyby, false, 1, 1)
+        && Next(flybyReturn) == new MissionStepGoal(StepGoalKind.Stop, "Luna", RouteEnd.Flyby, true, 1, 1));
+    fails += Check("steps: a one-way orbit",
+        Next(oneWay) == new MissionStepGoal(StepGoalKind.Stop, "Mars", RouteEnd.Orbit, false, 1, 1));
+    fails += Check("steps: low orbit with and without return",
+        Next(lowOrbitReturn) == new MissionStepGoal(StepGoalKind.LowOrbit, "Earth", RouteEnd.Orbit, true, 0, 0)
+        && Next(lowOrbitOneWay) == new MissionStepGoal(StepGoalKind.LowOrbit, "Earth", RouteEnd.Orbit, false, 0, 0));
+    fails += Check("steps: a custom plan and no steps have no goal",
+        Next(Steps((MissionStepKind.Custom, "Earth"))).Kind == StepGoalKind.None && Next(new List<MissionStepView>()).Kind == StepGoalKind.None);
+
+    fails += Check("steps: the first of two stops",
+        Next(twoStops) == new MissionStepGoal(StepGoalKind.Stop, "Luna", RouteEnd.Orbit, false, 1, 2));
+    fails += Check("steps: a finished first stop targets the second, which returns",
+        Next(Done(twoStops, 3)) == new MissionStepGoal(StepGoalKind.Stop, "Mars", RouteEnd.Orbit, true, 2, 2));
+    fails += Check("steps: the stay at a stop does not hold the goal",
+        Next(Done(orbitReturn, 3)) == new MissionStepGoal(StepGoalKind.WayHome, "Earth", RouteEnd.Orbit, false, 0, 1));
+    fails += Check("steps: a capture without the landing keeps the surface goal",
+        Next(Done(landReturn, 3)) == new MissionStepGoal(StepGoalKind.Stop, "Luna", RouteEnd.Surface, true, 1, 1));
+    fails += Check("steps: after the landing a return goes home",
+        Next(Done(landReturn, 4)).Kind == StepGoalKind.WayHome && Next(Done(landReturn, 6)).Kind == StepGoalKind.WayHome);
+    fails += Check("steps: a trip home in orbit but not landed is still the way home",
+        Next(Done(orbitReturn, 5)).Kind == StepGoalKind.WayHome);
+    fails += Check("steps: the landing at the return body completes the plan",
+        Next(Done(orbitReturn, 6)).Kind == StepGoalKind.Completed && Next(Done(lowOrbitReturn, 3)).Kind == StepGoalKind.Completed);
+    fails += Check("steps: a finished one-way plan keeps its last stop",
+        Next(Done(oneWay, 4)) == new MissionStepGoal(StepGoalKind.Stop, "Mars", RouteEnd.Orbit, false, 1, 1));
+    fails += Check("steps: low orbit holds until its stay is finished",
+        Next(Done(lowOrbitOneWay, 1)).Kind == StepGoalKind.LowOrbit && Next(Done(lowOrbitReturn, 2)).Kind == StepGoalKind.None);
+
+    List<MissionStepView> fromHere = Steps((Transfer, "Mars"), (Capture, "Mars"), (Stay, "Mars"), (Transfer, "Earth"), (Land, "Earth"));
+    fails += Check("steps: a plan from Luna orbit to Mars and home",
+        Next(fromHere, start: "Luna") == new MissionStepGoal(StepGoalKind.Stop, "Mars", RouteEnd.Orbit, true, 1, 1));
+    List<MissionStepView> lowOrbitHere = Steps((Stay, "Luna"), (Transfer, "Earth"), (Land, "Earth"));
+    fails += Check("steps: low orbit from Luna orbit returns to Earth",
+        Next(lowOrbitHere, start: "Luna") == new MissionStepGoal(StepGoalKind.LowOrbit, "Luna", RouteEnd.Orbit, true, 0, 0)
+        && Next(Done(lowOrbitHere, 2), start: "Luna").Kind == StepGoalKind.WayHome);
+    List<MissionStepView> elsewhere = Steps((Launch, "Earth"), (Transfer, "Luna"), (Capture, "Luna"), (Stay, "Luna"), (Transfer, "Mars"), (Land, "Mars"));
+    fails += Check("steps: a trip home to another return body",
+        Next(Done(elsewhere, 3), ret: "Mars").Kind == StepGoalKind.WayHome
+        && Next(Done(elsewhere, 3), ret: "Mars").BodyId == "Mars"
+        && Next(elsewhere, ret: "Mars").Return);
+
+    fails += Check("steps: the goals map to routes",
+        MissionRoutes.GoalOf(Next(landReturn)) == new MissionRouteGoal("Luna", RouteEnd.Surface, true, false)
+        && MissionRoutes.GoalOf(Next(Done(orbitReturn, 3))) == new MissionRouteGoal("Earth", RouteEnd.Orbit, false, true)
+        && MissionRoutes.GoalOf(Next(lowOrbitReturn)) == new MissionRouteGoal("Earth", RouteEnd.Orbit, true, false)
+        && MissionRoutes.GoalOf(Next(Done(orbitReturn, 6))) == null
+        && MissionRoutes.GoalOf(default) == null);
+
+    int hash = MissionSteps.Hash(orbitReturn, false);
+    fails += Check("steps: the hash leaves progress out and holds kinds, bodies and Edited",
+        MissionSteps.Hash(Done(orbitReturn, 3), false) == hash
+        && MissionSteps.Hash(orbitReturn, true) != hash
+        && MissionSteps.Hash(landReturn, false) != hash
+        && MissionSteps.Hash(Steps((Launch, "Earth"), (Transfer, "Mars"), (Capture, "Mars"), (Stay, "Mars"), (Transfer, "Earth"), (Land, "Earth")), false) != hash);
+    fails += Check("steps: the finished steps are counted", MissionSteps.CountDone(Done(twoStops, 4)) == 4 && MissionSteps.CountDone(twoStops) == 0);
+
+    // The steps decide over the quick fields, a Custom flag included.
+    static MissionSnapshot WithSteps(List<MissionStepView> steps, bool edited = false)
+    {
+        return new MissionSnapshot(MissionGoal.Body, "Luna", RouteArrival.Orbit, true, 0.1, Custom: true, Arrived: false, Edited: edited,
+            Steps: MissionSteps.NextGoal(steps, "Earth", "Earth"), StepsHash: MissionSteps.Hash(steps, edited), DoneSteps: MissionSteps.CountDone(steps));
+    }
+    fails += Check("steps: a plan with steps asks for the goal of its steps",
+        MissionRoutes.DefaultRoute(WithSteps(twoStops), "Earth") == new MissionRouteGoal("Luna", RouteEnd.Orbit, false, false)
+        && MissionRoutes.DefaultRoute(WithSteps(Done(twoStops, 3)), "Earth") == new MissionRouteGoal("Mars", RouteEnd.Orbit, true, false));
+    fails += Check("steps: completion comes from the steps",
+        WithSteps(Done(orbitReturn, 6)).Completed && !WithSteps(Done(orbitReturn, 5)).Completed);
+
+    object tree = new object();
+    MissionKey quick = MissionRoutes.KeyOf(tree, new MissionSnapshot(MissionGoal.Body, "Luna", RouteArrival.Orbit, true, 0.1, Custom: true, Arrived: false));
+    MissionKey stepKey = MissionRoutes.KeyOf(tree, WithSteps(twoStops));
+    fails += Check("steps: an edit of the steps replaces a pick of the player",
+        MissionRoutes.ShouldApply(stepKey, MissionRoutes.KeyOf(tree, WithSteps(twoStops, edited: true)), false, true, false, true)
+        && MissionRoutes.ShouldApply(stepKey, MissionRoutes.KeyOf(tree, WithSteps(landReturn)), false, true, false, true));
+    fails += Check("steps: stock filling the steps of a plan is no change of the plan",
+        !MissionRoutes.ShouldApply(quick, stepKey, false, true, false, true));
+    fails += Check("steps: a finished step replaces only a mission pick",
+        !MissionRoutes.ShouldApply(stepKey, MissionRoutes.KeyOf(tree, WithSteps(Done(twoStops, 3))), false, true, false, true)
+        && MissionRoutes.ShouldApply(stepKey, MissionRoutes.KeyOf(tree, WithSteps(Done(twoStops, 3))), false, true, true, true));
     return fails;
 }
 

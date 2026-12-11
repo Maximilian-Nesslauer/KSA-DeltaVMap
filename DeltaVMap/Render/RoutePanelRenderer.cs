@@ -28,7 +28,7 @@ internal readonly struct PanelResult
 // per-segment breakdown, the interstellar leg when the route has one, the detail totals, for
 // an interstellar route its verdict and fuel estimate, the mission block (MissionSection) and
 // last the stock planner button. The footer holds the headline total, the vehicle dV bar and
-// the mission's supplies or probe power line, and the window pins it below the body so the
+// the probe power line, and the window pins it below the body so the
 // answer stays in view whatever is open above it. Plain ImGui widgets carry the text; the
 // colored bar is drawn with DrawList primitives so its green/yellow/red is exact and
 // independent of the binding's styling helpers.
@@ -79,8 +79,7 @@ internal sealed class RoutePanelRenderer
         bool PlaneChange,
         bool ReturnTrip,
         int SectionVersion,
-        bool SectionView,
-        bool VehicleMissionTiming);
+        bool SectionView);
 
     public void Reset()
     {
@@ -149,8 +148,7 @@ internal sealed class RoutePanelRenderer
         }
 
         InterstellarSection? leg = interstellar ? section : null;
-        bool missionTiming = mission?.HasTiming ?? false;
-        EnsureText(options, view, summary, leg, missionTiming);
+        EnsureText(options, view, summary, leg);
 
         ImGui.SeparatorText("Breakdown"u8);
         DrawLineList(_breakdown);
@@ -159,7 +157,7 @@ internal sealed class RoutePanelRenderer
             leg.DrawControls();
             leg.DrawReadouts();
             // A control change re-evaluates the leg, so the totals follow at once.
-            EnsureText(options, view, summary, leg, missionTiming);
+            EnsureText(options, view, summary, leg);
         }
 
         if ((leg == null || leg.HasView) && _totals.Count > 0)
@@ -196,15 +194,23 @@ internal sealed class RoutePanelRenderer
         if (!HasFooter(summary, section))
             return;
         InterstellarSection? leg = summary!.Interstellar != null ? section : null;
-        EnsureText(options, view, summary, leg, mission?.HasTiming ?? false);
+        EnsureText(options, view, summary, leg);
 
         ImGui.Separator();
         ImGui.Text(_headline.Headline);
         if (_headline.MarginLine.Length > 0)
             ImGui.TextDisabled(_marginLineFormat);
+        if (MissionSection.ShowStockEstimate)
+            DrawStockEstimateLine();
         DrawVehicleBar(_headline.Needed, availableDv);
         if (mission is { HasFooterLine: true })
             mission.DrawFooterLine();
+    }
+
+    // The place of the Mission Planner estimate line, right under the route total. It draws
+    // nothing yet.
+    private void DrawStockEstimateLine()
+    {
     }
 
     // A section header in the console look of the rest of the panel. It draws the title and a
@@ -270,7 +276,7 @@ internal sealed class RoutePanelRenderer
         {
             ImGui.TextDisabled("Aerobraking (not on an interstellar arrival)");
             ImGui.TextDisabled("Plane change (in the interstellar estimate)");
-            ImGui.TextDisabled("Return trip (mission time only, below)");
+            ImGui.TextDisabled("Return trip (for the mission, below)");
             return changed;
         }
 
@@ -330,12 +336,10 @@ internal sealed class RoutePanelRenderer
         return rebuild;
     }
 
-    // missionTiming is true when the mission block shows the route's times, which replace the
-    // transfer time line of the totals.
-    private void EnsureText(RouteOptions options, ViewOptions view, RouteSummary summary, InterstellarSection? leg, bool missionTiming)
+    private void EnsureText(RouteOptions options, ViewOptions view, RouteSummary summary, InterstellarSection? leg)
     {
         var key = new TextKey(summary, view.DvScale, view.PilotingMarginPercent, options.IncludePlaneChange,
-            options.ShowReturnTrip, leg?.ViewVersion ?? 0, leg?.HasView ?? false, missionTiming);
+            options.ShowReturnTrip, leg?.ViewVersion ?? 0, leg?.HasView ?? false);
         if (_textKey == key)
             return;
         _textKey = key;
@@ -364,7 +368,7 @@ internal sealed class RoutePanelRenderer
             OutboundDv: route != null && legView ? leg!.RouteTotal : summary.OutboundDv * scale,
             ReturnDv: summary.ReturnDv * scale,
             PlaneChangeDv: options.IncludePlaneChange ? summary.PlaneChangeDv * scale : 0.0,
-            TransferTimeSeconds: missionTiming ? 0.0 : summary.TransferTimeSeconds,
+            TransferTimeSeconds: summary.TransferTimeSeconds,
             AerobrakeBodyId: summary.AerobrakeApplied ? summary.AerobrakeBodyId : null,
             ReturnAerobrakeBodyId: summary.ReturnAerobrakeApplied ? summary.ReturnAerobrakeBodyId : null,
             ShowReturnTrip: options.ShowReturnTrip,
