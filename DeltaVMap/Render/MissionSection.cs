@@ -285,7 +285,8 @@ internal sealed class MissionSection
         ConsoleWidgets.ItemTooltip(MissionRouteTooltip.AsSpan());
     }
 
-    // The buttons show only for a route a stock plan can take, and the panel says why otherwise.
+    // Each button shows only for a route its write can take. A route REPLACE MISSION cannot take
+    // shows why in its place, and ADD AS STOP still shows when it can take the route.
     private void DrawHandoffRows(RouteSummary summary, RouteOptions options)
     {
         if (_context.Host is not { } host)
@@ -303,11 +304,14 @@ internal sealed class MissionSection
             else
             {
                 Astronomical target = summary.Target.Body;
-                MissionWrite write = MissionRoutes.PlanFor(target.Id, offer.StartId, offer.HomeId, _end, options.ShowReturnTrip, _interstellar, _cruiseC);
-                bool lowOrbit = write.Destination == MissionGoal.LowOrbit;
-                int tip = WriteTooltipIndex(offer.InEditor, offer.FromHere, lowOrbit);
-                if (offer.CanReplace)
+                if (offer.CanReplace && offer.ReplaceRefusal != null)
                 {
+                    ConsoleUi.StatusText(offer.ReplaceRefusal);
+                }
+                else if (offer.CanReplace)
+                {
+                    MissionWrite write = MissionRoutes.PlanFor(target.Id, offer.StartId, offer.HomeId, _end, options.ShowReturnTrip, _interstellar, _cruiseC);
+                    int tip = WriteTooltipIndex(offer.InEditor, offer.FromHere, write.Destination == MissionGoal.LowOrbit);
                     if (ConsoleWidgets.Button("REPLACE MISSION".AsSpan()))
                         _request = new HandoffRequest(HandoffAction.Replace, host, write, offer.FromHere);
                     ConsoleWidgets.ItemTooltip(ReplaceTooltips[tip].AsSpan());
@@ -315,7 +319,7 @@ internal sealed class MissionSection
                 if (offer.CanAddStop)
                 {
                     if (ConsoleWidgets.Button("ADD AS STOP".AsSpan()))
-                        _request = new HandoffRequest(HandoffAction.AddStop, host, write, offer.FromHere);
+                        _request = new HandoffRequest(HandoffAction.AddStop, host, MissionRoutes.StopFor(target.Id, _end), offer.FromHere);
                     ConsoleWidgets.ItemTooltip(AddTooltips[WriteTooltipIndex(offer.InEditor, offer.FromHere, false)].AsSpan());
                 }
             }

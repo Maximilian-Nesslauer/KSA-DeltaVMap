@@ -289,9 +289,30 @@ internal static class PlannerHandoffRules
     // steps the player changed by hand, so it is offered only for a plan that is not Edited.
     public static bool CanReplace(bool hasPlan, bool edited) => !hasPlan || !edited;
 
-    // ADD AS STOP inserts a visit before the trip home of a plan that already goes somewhere. It is
-    // not offered for a LOW ORBIT target, which names no body.
-    public static bool CanAddStop(bool hasPlan, bool planGoesSomewhere, bool targetIsLowOrbit) => hasPlan && planGoesSomewhere && !targetIsLowOrbit;
+    // ADD AS STOP inserts a visit before the trip home of a plan that already goes somewhere.
+    public static bool CanAddStop(bool hasPlan, bool planGoesSomewhere) => hasPlan && planGoesSomewhere;
+
+    // Why REPLACE MISSION cannot write the quick plan to a target with this relation to the plan's
+    // start and home, or null when it can. startIsHome is also true for a plan without a start.
+    // The quick picker hides the home (VehicleMissionPicker.DrawDestinationOptions), so the home is
+    // only the LOW ORBIT mission, and only while the plan starts there, because LOW ORBIT stays at
+    // the start body. VehicleMissionSteps.WriteQuickPlan writes no Transfer to the start body and
+    // writes the Flyby there only for an Arriving start, so a flyby of the start body from the
+    // ground or from orbit has no step. ADD AS STOP has none of these limits, because the planner's
+    // Add row lists every body with the home (VehicleMissionPlannerWindow.DrawAddBody) and
+    // VehicleMissionSteps.InsertDestination writes a Transfer and the arrival for any body.
+    public static string? ReplaceRefusal(bool targetIsHome, bool startIsHome, bool targetIsStart, bool startArriving, RouteEnd end)
+    {
+        if (targetIsHome)
+        {
+            if (!startIsHome)
+                return "REPLACE MISSION DOES NOT TAKE THE HOME BODY, A RETURN TRIP GOES THERE";
+            return end == RouteEnd.Orbit ? null : "REPLACE MISSION TAKES THE START BODY ONLY AS LOW ORBIT";
+        }
+        if (targetIsStart && end == RouteEnd.Flyby && !startArriving)
+            return "REPLACE MISSION FLIES BY THE START BODY ONLY WHILE THE VESSEL ARRIVES THERE";
+        return null;
+    }
 
     // Whether a hand-off in flight first starts the plan where the vessel is now, as the planner's
     // "From here" start does: for a new plan and for a plan that starts on the ground, because the
@@ -451,5 +472,12 @@ internal static class MissionRoutes
             ? Math.Clamp(cruiseSpeedC, MinCruiseSpeedC, MaxCruiseSpeedC)
             : null;
         return new MissionWrite(MissionGoal.Body, targetBodyId, ArrivalOf(end), returnTrip, cruise);
+    }
+
+    // The stop ADD AS STOP inserts, which names the target body even when it is the plan's start
+    // and home, where PlanFor writes the LOW ORBIT mission without a body.
+    public static MissionWrite StopFor(string targetBodyId, RouteEnd end)
+    {
+        return new MissionWrite(MissionGoal.Body, targetBodyId, ArrivalOf(end), false, null);
     }
 }

@@ -133,15 +133,17 @@ internal static class StockEstimate
         }
     }
 
-    // A scratch plan for route, null when stock cannot plan it: a flyby of the start body, a route
-    // between two star systems without a cruise speed, or a vessel start that the planner refuses
-    // ("From here, now" while leaving or below a stable orbit).
+    // A scratch plan for route, null when stock cannot plan it: a flyby of the start body from a
+    // start that is not Arriving, because VehicleMissionSteps.WriteQuickPlan writes the Flyby there
+    // only for an Arriving start, a route between two star systems without a cruise speed, or a
+    // vessel start that the planner refuses ("From here, now" while leaving or below a stable orbit).
     internal static VehicleMissionPlan? BuildPlan(in EstimateRoute route, Vehicle? vehicle)
     {
         if (route.Origin is not IParentBody from || route.Target is not IParentBody to)
             return null;
         bool sameBody = ReferenceEquals(from, to);
-        if (sameBody && route.Arrival == RouteArrival.Flyby)
+        bool startFlyby = sameBody && route.Arrival == RouteArrival.Flyby;
+        if (startFlyby && route.Start != EstimateStart.Vessel)
             return null;
 
         // A route that ends in orbit of its own start body is the stock LOW ORBIT mission.
@@ -181,7 +183,8 @@ internal static class StockEstimate
                 if (!ReferenceEquals(fix.Body, from))
                     return null;
                 VehicleMissionSnapshot snapshot = VehicleMissionStarts.Classify(in fix);
-                if (snapshot.Status != VehicleMissionSnapshotStatus.Taken)
+                if (snapshot.Status != VehicleMissionSnapshotStatus.Taken
+                    || (startFlyby && snapshot.Situation != VehicleMissionStartSituation.Arriving))
                     return null;
                 plan.Start = VehicleMissionStarts.ToStart(in fix, snapshot.Situation);
                 break;

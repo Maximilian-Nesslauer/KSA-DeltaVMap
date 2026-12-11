@@ -139,18 +139,29 @@ public sealed class MissionCoreTest : IHarnessTest
         {
             MissionHost host = MissionReader.ResolveHost() ?? new MissionHost(tree, vehicle, false);
             ok &= Check("the controlled vessel is the flight host", !host.InEditor && ReferenceEquals(host.Tree, tree));
-            ok &= Check("a stock mission accepts the target and the start body in low orbit",
-                PlannerHandoff.RefusalFor(first, RouteEnd.Surface, homeBody, homeBody) == null
-                && PlannerHandoff.RefusalFor(home, RouteEnd.Orbit, homeBody, homeBody) == null);
-            ok &= Check("a stock mission refuses a landing or a flyby at the start body",
-                PlannerHandoff.RefusalFor(home, RouteEnd.Surface, homeBody, homeBody) != null
-                && PlannerHandoff.RefusalFor(home, RouteEnd.Flyby, homeBody, homeBody) != null);
+            const VehicleMissionStartSituation Landed = VehicleMissionStartSituation.Landed;
+            const VehicleMissionStartSituation Orbiting = VehicleMissionStartSituation.Orbiting;
+            const VehicleMissionStartSituation Arriving = VehicleMissionStartSituation.Arriving;
+            ok &= Check("a stock mission accepts the target and REPLACE MISSION the start body in low orbit",
+                PlannerHandoff.RefusalFor(first, homeBody) == null && PlannerHandoff.RefusalFor(home, homeBody) == null
+                && PlannerHandoff.ReplaceRefusalFor(first, RouteEnd.Surface, homeBody, Landed, homeBody) == null
+                && PlannerHandoff.ReplaceRefusalFor(home, RouteEnd.Orbit, homeBody, Landed, homeBody) == null);
+            ok &= Check("REPLACE MISSION refuses a landing or a flyby at the home start body",
+                PlannerHandoff.ReplaceRefusalFor(home, RouteEnd.Surface, homeBody, Landed, homeBody) != null
+                && PlannerHandoff.ReplaceRefusalFor(home, RouteEnd.Flyby, homeBody, Arriving, homeBody) != null);
             IParentBody away = (IParentBody)first;
-            ok &= Check("a plan started away from home takes its start body and refuses its home body",
-                PlannerHandoff.RefusalFor(first, RouteEnd.Surface, away, homeBody) == null
-                && PlannerHandoff.RefusalFor(first, RouteEnd.Flyby, away, homeBody) != null
-                && PlannerHandoff.RefusalFor(home, RouteEnd.Orbit, away, homeBody) != null
+            ok &= Check("REPLACE MISSION from away takes its start body, a flyby there only while arriving, and refuses home",
+                PlannerHandoff.ReplaceRefusalFor(first, RouteEnd.Surface, away, Orbiting, homeBody) == null
+                && PlannerHandoff.ReplaceRefusalFor(first, RouteEnd.Flyby, away, Orbiting, homeBody) != null
+                && PlannerHandoff.ReplaceRefusalFor(first, RouteEnd.Flyby, away, Arriving, homeBody) == null
+                && PlannerHandoff.ReplaceRefusalFor(home, RouteEnd.Orbit, away, Orbiting, homeBody) != null
                 && MissionRoutes.PlanFor(first.Id, first.Id, home.Id, RouteEnd.Surface, true, false, double.NaN).Destination == MissionGoal.Body);
+            VehicleMissionPlan arriving = QuickPlan(first.Id, VehicleMissionArrival.Flyby, VehicleMissionTrip.Return);
+            arriving.Start = new VehicleMissionStart { Body = first.Id, Situation = Arriving };
+            VehicleMissionSteps.WriteQuickPlan(arriving, homeBody);
+            HarnessLog.Line($"{Tag} a quick plan to fly by the start body while arriving: [{Describe(arriving)}].");
+            ok &= Check("stock's quick plan flies by the start body while arriving there",
+                arriving.Steps.Exists(step => step.Kind == VehicleMissionStepKind.Flyby && step.Body == first.Id));
             tree.VehicleMission = QuickPlan(first.Id, VehicleMissionArrival.Land, VehicleMissionTrip.Return);
             tree.VehicleMission.Start = new VehicleMissionStart
             {
@@ -225,8 +236,7 @@ public sealed class MissionCoreTest : IHarnessTest
             VehicleMissionSteps.InsertDestination(copy, VehicleMissionSteps.FindHome(copy)!, second.Id, VehicleMissionArrival.Orbit);
             offer = PlannerHandoff.Offer(in host, second, RouteEnd.Orbit);
             ok &= Check("ADD AS STOP writes",
-                PlannerHandoff.Write(new HandoffRequest(HandoffAction.AddStop, host,
-                    MissionRoutes.PlanFor(second.Id, offer.StartId, offer.HomeId, RouteEnd.Orbit, true, false, double.NaN), offer.FromHere)));
+                PlannerHandoff.Write(new HandoffRequest(HandoffAction.AddStop, host, MissionRoutes.StopFor(second.Id, RouteEnd.Orbit), offer.FromHere)));
             ok &= Check("ADD AS STOP writes the steps of stock's InsertDestination and marks the plan Edited",
                 SameSteps(tree.VehicleMission, copy) && tree.VehicleMission.Edited);
             MissionSnapshot? twoStops = MissionReader.Read(tree);
@@ -244,10 +254,29 @@ public sealed class MissionCoreTest : IHarnessTest
             copy = edited.Clone();
             VehicleMissionSteps.InsertDestination(copy, VehicleMissionSteps.FindHome(copy)!, second.Id, VehicleMissionArrival.Flyby);
             ok &= Check("ADD AS STOP on an Edited plan writes",
-                PlannerHandoff.Write(new HandoffRequest(HandoffAction.AddStop, host,
-                    MissionRoutes.PlanFor(second.Id, offer.StartId, offer.HomeId, RouteEnd.Flyby, true, false, double.NaN), offer.FromHere)));
+                PlannerHandoff.Write(new HandoffRequest(HandoffAction.AddStop, host, MissionRoutes.StopFor(second.Id, RouteEnd.Flyby), offer.FromHere)));
             ok &= Check("ADD AS STOP keeps the steps and the start of an Edited plan",
                 SameSteps(tree.VehicleMission, copy) && tree.VehicleMission.Start == null);
+
+            // The planner's Add row lists the home body, so ADD AS STOP takes it from a plan that
+            // starts away from home, where REPLACE MISSION refuses it.
+            tree.VehicleMission = QuickPlan(second.Id, VehicleMissionArrival.Orbit, VehicleMissionTrip.Return);
+            tree.VehicleMission.Start = new VehicleMissionStart
+            {
+                Body = first.Id,
+                Situation = Orbiting,
+                Periapsis = away.MeanRadius + VehicleMissionSteps.LowOrbitAltitude(away),
+            };
+            VehicleMissionSteps.WriteQuickPlan(tree.VehicleMission, VehicleMissionSteps.FindHome(tree.VehicleMission)!);
+            offer = PlannerHandoff.Offer(in host, home, RouteEnd.Surface);
+            ok &= Check("a plan that starts away from home is offered ADD AS STOP of the home body, not REPLACE MISSION",
+                offer is { Refusal: null, CanAddStop: true, FromHere: false } && offer.ReplaceRefusal != null);
+            copy = tree.VehicleMission.Clone();
+            VehicleMissionSteps.InsertDestination(copy, VehicleMissionSteps.FindHome(copy)!, home.Id, VehicleMissionArrival.Land);
+            ok &= Check("ADD AS STOP of the home body writes",
+                PlannerHandoff.Write(new HandoffRequest(HandoffAction.AddStop, host, MissionRoutes.StopFor(home.Id, RouteEnd.Surface), offer.FromHere)));
+            ok &= Check("ADD AS STOP of the home body writes the steps of stock's InsertDestination",
+                SameSteps(tree.VehicleMission, copy) && tree.VehicleMission.Edited);
         }
         finally
         {

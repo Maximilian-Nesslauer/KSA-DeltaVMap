@@ -2054,11 +2054,29 @@ static int RunMissionChecks()
 
     fails += Check("REPLACE MISSION is offered without a plan and for a plan that is not edited",
         PlannerHandoffRules.CanReplace(false, false) && PlannerHandoffRules.CanReplace(true, false) && !PlannerHandoffRules.CanReplace(true, true));
-    fails += Check("ADD AS STOP needs a plan that goes somewhere and a target other than LOW ORBIT",
-        PlannerHandoffRules.CanAddStop(true, true, false)
-        && !PlannerHandoffRules.CanAddStop(false, true, false)
-        && !PlannerHandoffRules.CanAddStop(true, false, false)
-        && !PlannerHandoffRules.CanAddStop(true, true, true));
+    fails += Check("ADD AS STOP needs a plan that goes somewhere",
+        PlannerHandoffRules.CanAddStop(true, true) && !PlannerHandoffRules.CanAddStop(false, true) && !PlannerHandoffRules.CanAddStop(true, false));
+    fails += Check("ADD AS STOP names the home body where REPLACE MISSION writes LOW ORBIT",
+        MissionRoutes.StopFor("Earth", RouteEnd.Surface) == new MissionWrite(MissionGoal.Body, "Earth", RouteArrival.Land, false, null)
+        && MissionRoutes.StopFor("Luna", RouteEnd.Flyby).Arrival == RouteArrival.Flyby);
+
+    // ReplaceRefusal(targetIsHome, startIsHome, targetIsStart, startArriving, end).
+    fails += Check("REPLACE MISSION takes the home start body as LOW ORBIT only",
+        PlannerHandoffRules.ReplaceRefusal(true, true, true, false, RouteEnd.Orbit) == null
+        && PlannerHandoffRules.ReplaceRefusal(true, true, true, false, RouteEnd.Surface) != null
+        && PlannerHandoffRules.ReplaceRefusal(true, true, true, true, RouteEnd.Flyby) != null);
+    fails += Check("REPLACE MISSION refuses the home body from a start elsewhere",
+        PlannerHandoffRules.ReplaceRefusal(true, false, false, false, RouteEnd.Orbit) != null
+        && PlannerHandoffRules.ReplaceRefusal(true, false, false, true, RouteEnd.Surface) != null);
+    fails += Check("REPLACE MISSION flies by the start body only from an Arriving start",
+        PlannerHandoffRules.ReplaceRefusal(false, false, true, false, RouteEnd.Flyby) != null
+        && PlannerHandoffRules.ReplaceRefusal(false, false, true, true, RouteEnd.Flyby) == null);
+    fails += Check("REPLACE MISSION lands at or orbits a start body away from home from any start",
+        PlannerHandoffRules.ReplaceRefusal(false, false, true, false, RouteEnd.Surface) == null
+        && PlannerHandoffRules.ReplaceRefusal(false, false, true, false, RouteEnd.Orbit) == null);
+    fails += Check("REPLACE MISSION takes any end at another body",
+        PlannerHandoffRules.ReplaceRefusal(false, true, false, false, RouteEnd.Flyby) == null
+        && PlannerHandoffRules.ReplaceRefusal(false, false, false, false, RouteEnd.Surface) == null);
     fails += Check("the editor never starts from here",
         !PlannerHandoffRules.StartsFromHere(false, false, true, false) && !PlannerHandoffRules.StartsFromHere(false, true, true, false));
     fails += Check("in flight a new plan and a plan from the ground start from here",
