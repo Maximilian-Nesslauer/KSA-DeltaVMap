@@ -36,6 +36,9 @@
          harness locks the departure chain, the capture, the coast time and the fastest cruise
          for a budget against independently evaluated stock-content values. -->
     <Compile Include="..\DeltaVMap\Dv\InterstellarMath.cs" />
+    <!-- The low orbit rule is pure, so the harness locks the stock altitude, the terrain guard
+         and the map's own rule. -->
+    <Compile Include="..\DeltaVMap\Dv\LowOrbitHeuristic.cs" />
     <Compile Include="..\DeltaVMap\Dv\RocketPropellant.cs" />
     <!-- The cruise-speed selection (presets, a custom speed, and MAX that follows the budget) is
          a pure state machine. -->

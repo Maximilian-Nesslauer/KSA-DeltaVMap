@@ -127,6 +127,7 @@ failures += RunBoth(SyntheticTree.BuildSpringStress, spring, "spring", outDir, m
 
 // The closed-form delta-v kernel (pure math, no game types) gets its own asserts.
 failures += RunMathChecks();
+failures += RunLowOrbitChecks();
 
 // The closed-form transfer-window math (pure, no game types) gets its own asserts.
 failures += RunTransferWindowChecks();
@@ -494,6 +495,50 @@ static int RunMathChecks()
     }
 
     Console.WriteLine(fails == 0 ? "  math: OK" : $"  math: {fails} FAIL");
+    return fails;
+}
+
+// The low orbit rule. The stock altitude is what VehicleMissionSteps.LowOrbitAltitude returns:
+// 10001 m above the atmosphere top on a body with an atmosphere, 10001 m above the highest terrain
+// without one. Luna (mean radius 1737.1 km, highest terrain 10.785 km) is the stock content case.
+static int RunLowOrbitChecks()
+{
+    int fails = 0;
+    Console.WriteLine();
+    Console.WriteLine("[low orbit] stock low orbit checks");
+
+    const double luna = 1737100.0;
+    double lunaTerrain = luna + 10785.0;
+    double lunaStock = lunaTerrain + 1.0 + 10000.0 - luna;
+    fails += Check("Luna: the stock low orbit is 10 km above the highest terrain",
+        LowOrbitHeuristic.FromStock(luna, lunaStock, lunaTerrain) == luna + 20786.0);
+    fails += Check("Luna: the map's own rule keeps 5% of the radius",
+        Math.Abs(LowOrbitHeuristic.Compute(luna, false, 0.0, lunaTerrain) - luna * 1.05) < 1e-6);
+
+    const double earth = 6371000.0;
+    double earthTerrain = earth + 8631.0;
+    const double earthTop = 140000.0;
+    fails += Check("an atmosphere above the terrain: the stock altitude wins",
+        LowOrbitHeuristic.FromStock(earth, earthTop + 10001.0, earthTerrain) == earth + earthTop + 10001.0);
+    fails += Check("an atmosphere above the terrain: the own rule is 1 m lower",
+        LowOrbitHeuristic.Compute(earth, true, earthTop, earthTerrain) == earth + earthTop + 10000.0);
+
+    const double moon = 1821600.0;
+    double moonTerrain = moon + 1000.0;
+    fails += Check("an atmosphere top below the terrain: the terrain clearance wins",
+        LowOrbitHeuristic.FromStock(moon, 500.0 + 10001.0, moonTerrain) == moonTerrain + LowOrbitHeuristic.ClearanceMeters);
+    fails += Check("an atmosphere with its top at 0 km: the terrain clearance wins",
+        LowOrbitHeuristic.FromStock(moon, 10001.0, moon + 3000.0) == moon + 13000.0);
+    fails += Check("an atmosphere top below the terrain: stock and the own rule agree",
+        LowOrbitHeuristic.FromStock(moon, 500.0 + 10001.0, moonTerrain) == LowOrbitHeuristic.Compute(moon, true, 500.0, moonTerrain));
+
+    const double rock = 11267.0;
+    fails += Check("a small airless body: 10 km above its terrain, no radius floor",
+        LowOrbitHeuristic.FromStock(rock, 2000.0 + 10001.0, rock + 2000.0) == rock + 12001.0);
+    fails += Check("terrain below the mean radius keeps the 5 km floor",
+        LowOrbitHeuristic.FromStock(rock, 2000.0, rock - 8000.0) == rock + 5000.0);
+
+    Console.WriteLine(fails == 0 ? "  low orbit: OK" : $"  low orbit: {fails} FAIL");
     return fails;
 }
 

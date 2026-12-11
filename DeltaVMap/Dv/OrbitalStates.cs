@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using DeltaVMap.Core;
 using KSA;
 
 namespace DeltaVMap.Dv;
@@ -148,12 +149,37 @@ internal static class OrbitalStates
 
     public static double ComputeLowOrbitRadius(IParentBody body)
     {
+        if (LowOrbitHeuristic.UseStockLowOrbit && TryStockLowOrbitAltitude(body, out double stockAltitude))
+            return LowOrbitHeuristic.FromStock(body.MeanRadius, stockAltitude, body.MaxTerrainRadius);
+        return ComputeOwnLowOrbitRadius(body);
+    }
+
+    // The low orbit by the map's own rule, also the fallback when the stock altitude is not usable.
+    public static double ComputeOwnLowOrbitRadius(IParentBody body)
+    {
         PhysicalAtmosphere? atmosphere = Atmosphere(body.GetPhysicalAtmosphere());
         bool hasAtmosphere = atmosphere != null;
         double atmosphereHeight = atmosphere?.Height ?? 0.0;
         // MaxTerrainRadius, not GetNearSurfaceRadius: on an AtmosphericBody the latter returns the top of
         // the atmosphere whenever the body has one, even one with a boundary at 0 km.
         return LowOrbitHeuristic.Compute(body.MeanRadius, hasAtmosphere, atmosphereHeight, body.MaxTerrainRadius);
+    }
+
+    // The Mission Planner's low orbit altitude above the mean radius. A failure logs once and
+    // leaves the map on its own rule, so a change in the game never stops the map from building.
+    private static bool TryStockLowOrbitAltitude(IParentBody body, out double altitude)
+    {
+        try
+        {
+            altitude = VehicleMissionSteps.LowOrbitAltitude(body);
+            return double.IsFinite(altitude);
+        }
+        catch (Exception ex)
+        {
+            LogHelper.WarnOnce("stock-low-orbit", $"[DvMap] Stock low orbit read failed, using the map's own rule: {ex}");
+            altitude = 0.0;
+            return false;
+        }
     }
 
     // Synchronous orbit radius, or null if the body does not rotate or the
