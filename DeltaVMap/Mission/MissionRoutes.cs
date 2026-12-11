@@ -120,12 +120,13 @@ internal static class MissionSteps
     // stop. Without such a visit, an unfinished Stay at the start body is the LOW ORBIT goal, but
     // only when no outbound Transfer follows, because stock marks a parking Stay finished only
     // with the next step that finishes (VehicleMissionProgress.RecordStep), which for a parking
-    // Stay is the Transfer when the vessel reaches the next body. After the start each Transfer opens a visit that runs to the next
-    // Transfer, and the first visit with an unfinished Transfer, Capture, Land or Flyby is the
-    // goal, because a Stay or a Launch does not reach a body. That visit is the way home when it
-    // is the trip home. When every visit is finished, a plan that ended with its landing at the
-    // return body is completed, and otherwise its last stop stays the goal, as a one-way mission
-    // keeps its destination. A plan with neither, such as a Custom plan, has no goal.
+    // Stay is the Transfer when the vessel reaches the next body. After the start each Transfer
+    // opens a visit that runs to the next Transfer, and the first visit with an unfinished
+    // Transfer, Capture, Land or Flyby is the goal, because a Stay or a Launch does not reach a
+    // body. That visit is the way home when it is the trip home. When every visit is finished, a
+    // plan that ended with its landing at the return body is completed, and otherwise its last
+    // stop stays the goal, as a one-way mission keeps its destination. A plan with neither, such
+    // as a Custom plan, has no goal.
     public static MissionStepGoal NextGoal(IReadOnlyList<MissionStepView> steps, string startId, string returnId)
     {
         int homeTrip = FindHomeTrip(steps, returnId, startId);

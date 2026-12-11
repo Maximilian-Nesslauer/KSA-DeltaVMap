@@ -106,8 +106,8 @@ internal static class MissionReader
     internal static IParentBody? HomeBody() => Universe.CurrentSystem?.HomeBody;
 
     // The body a stock LOW ORBIT mission of tree's plan orbits: the plan's start
-    // (VehicleMissionSteps.FindStartId), else the plan's home (FindHome, which the editor's launch window sets to the launch body), else the
-    // system's home body when the craft has no plan.
+    // (VehicleMissionSteps.FindStartId), else the plan's home (FindHome, which the editor's launch
+    // window sets to the launch body), else the system's home body when the craft has no plan.
     internal static IParentBody? StartBody(PartTree? tree)
     {
         if (tree?.VehicleMission is not { } plan)
