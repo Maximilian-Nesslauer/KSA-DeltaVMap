@@ -334,6 +334,12 @@ public sealed class MissionCoreTest : IHarnessTest
                 MissionWriter.RefusalFor(home, RouteEnd.Surface, (IParentBody)home) != null
                 && MissionWriter.RefusalFor(home, RouteEnd.Flyby, (IParentBody)home) != null);
             ok &= Check("the home body read is the system's", ReferenceEquals(MissionReader.HomeBody(), home));
+            tree.VehicleMission = null;
+            ok &= Check("without a plan the start body is the system's home body", ReferenceEquals(MissionReader.StartBody(tree), home));
+            tree.VehicleMission = new VehicleMissionPlan { Home = target.Id };
+            ok &= Check("the start body is the plan's home, as stock VehicleMissionSteps.FindStartId gives it",
+                ReferenceEquals(MissionReader.StartBody(tree), target)
+                && VehicleMissionSteps.FindStartId(tree.VehicleMission, (IParentBody)target) == target.Id);
 
             tree.VehicleMission = CompletedReturn(home.Id);
             MissionWrite body = MissionRoutes.PlanFor(target.Id, homeId, RouteEnd.Orbit, true, false, 3.0 * Day, 0.1);

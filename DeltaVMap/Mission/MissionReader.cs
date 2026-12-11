@@ -29,10 +29,10 @@ internal static class MissionReader
                 return null;
 
             // Stock records the arrival as soon as the destination is on the vessel's parent chain
-            // (VehicleMissionProgress.Record), so a mission to a body that encloses the home body, such
-            // as the home star, counts as arrived at launch. Routing ignores such an arrival.
+            // (VehicleMissionProgress.Record), so a mission to a body that encloses the plan's home,
+            // such as the home star, counts as arrived at launch. Routing ignores such an arrival.
             bool arrived = mission.ArrivedAt.HasValue;
-            if (arrived && Universe.CurrentSystem?.HomeBody is { } home)
+            if (arrived && VehicleMissionSteps.FindHome(mission) is { } home)
                 arrived = VehicleMissionProgress.FindRelation(home, mission.BodyId ?? "") == VehicleMissionBodyRelation.Outside;
 
             MissionGoal destination = mission.Destination switch
@@ -41,8 +41,9 @@ internal static class MissionReader
                 VehicleMissionDestination.Body => MissionGoal.Body,
                 _ => MissionGoal.None,
             };
-            // Stock times a LOW ORBIT mission as an orbit (VehicleMissionTiming.Compute) and keeps the
-            // arrival the plan had before, which can be a flyby or a landing elsewhere.
+            // Stock plans a LOW ORBIT mission as an orbit (VehicleMissionSteps.WriteQuickPlan ignores
+            // the arrival then) and keeps the arrival the plan had before, which can be a flyby or a
+            // landing elsewhere.
             return new MissionSnapshot(
                 destination,
                 mission.BodyId ?? "",
@@ -53,6 +54,7 @@ internal static class MissionReader
                 mission.Custom,
                 arrived,
                 Returned: mission.ReturnedAt.HasValue,
+                Edited: mission.Edited,
                 // VehicleMissionSteps.FindReturn and FindHome only read the plan and the system.
                 ReturnBodyId: VehicleMissionSteps.FindReturn(mission)?.Id,
                 LowOrbitBodyId: mission.Start?.Body is { Length: > 0 } start ? start : VehicleMissionSteps.FindHome(mission)?.Id);
@@ -65,6 +67,20 @@ internal static class MissionReader
     }
 
     internal static IParentBody? HomeBody() => Universe.CurrentSystem?.HomeBody;
+
+    // The body a stock LOW ORBIT mission of tree's plan orbits and the body the stock mission picker
+    // hides among the destinations: the plan's start (VehicleMissionSteps.FindStartId), else the
+    // plan's home (FindHome, which the editor's launch window sets to the launch body), else the
+    // system's home body when the craft has no plan.
+    internal static IParentBody? StartBody(PartTree? tree)
+    {
+        if (tree?.VehicleMission is not { } plan)
+            return HomeBody();
+        IParentBody? home = VehicleMissionSteps.FindHome(plan);
+        if (home == null)
+            return null;
+        return VehicleMissionSteps.FindInSystem(VehicleMissionSteps.FindStartId(plan, home)) ?? home;
+    }
 
     internal static string? HomeBodyId() => HomeBody()?.Id;
 

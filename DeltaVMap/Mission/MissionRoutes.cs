@@ -26,7 +26,8 @@ internal readonly record struct MissionSnapshot(
     bool Arrived,
     bool Returned = false,
     string? ReturnBodyId = null,
-    string? LowOrbitBodyId = null)
+    string? LowOrbitBodyId = null,
+    bool Edited = false)
 {
     public bool Completed => Destination == MissionGoal.Body && !Custom && Return && Returned;
 }
