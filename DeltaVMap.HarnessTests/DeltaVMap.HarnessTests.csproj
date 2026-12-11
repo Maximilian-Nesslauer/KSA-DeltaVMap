@@ -24,12 +24,17 @@
     <Compile Include="..\DeltaVMap\Layout\SceneChecks.cs" Link="SceneChecks.cs" />
   </ItemGroup>
 
+  <!-- The HeadlessHarness checkout to compile against; the build scripts pass the one they deploy. -->
+  <PropertyGroup>
+    <HeadlessHarnessDir Condition="'$(HeadlessHarnessDir)' == ''">$(MSBuildThisFileDirectory)..\..\HeadlessHarness\</HeadlessHarnessDir>
+  </PropertyGroup>
+
   <ItemGroup>
     <ProjectReference Include="..\DeltaVMap\DeltaVMap.csproj">
       <Private>false</Private>
     </ProjectReference>
     <Reference Include="HeadlessHarness">
-      <HintPath>..\..\HeadlessHarness\HeadlessHarness\bin\$(Configuration)\net10.0\HeadlessHarness.dll</HintPath>
+      <HintPath>$(HeadlessHarnessDir)HeadlessHarness\bin\$(Configuration)\net10.0\HeadlessHarness.dll</HintPath>
       <Private>false</Private>
     </Reference>
     <Reference Include="KSA">
