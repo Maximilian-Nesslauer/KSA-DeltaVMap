@@ -1868,6 +1868,14 @@ static int RunMissionChecks()
         MissionRoutes.DefaultRoute(Plan(arrival: RouteArrival.Land, ret: false, arrived: true), "Earth") == new MissionRouteGoal("Luna", RouteEnd.Surface, false, false));
     fails += Check("low orbit without a home body asks for no route",
         MissionRoutes.DefaultRoute(Plan(goal: MissionGoal.LowOrbit, body: ""), null) == null);
+    fails += Check("an arrived return mission goes home to the plan's return body",
+        MissionRoutes.DefaultRoute(Plan(body: "Mars", arrived: true) with { ReturnBodyId = "Luna" }, "Earth")
+            == new MissionRouteGoal("Luna", RouteEnd.Orbit, false, true));
+    fails += Check("low orbit orbits the plan's start body",
+        MissionRoutes.DefaultRoute(Plan(goal: MissionGoal.LowOrbit, body: "") with { LowOrbitBodyId = "Luna" }, "Earth")
+            == new MissionRouteGoal("Luna", RouteEnd.Orbit, true, false));
+    fails += Check("a change of the return body is a change of the mission",
+        MissionRoutes.KeyOf(null, Plan(arrived: true)) != MissionRoutes.KeyOf(null, Plan(arrived: true) with { ReturnBodyId = "Luna" }));
     fails += Check("the way home without a home body is no route",
         MissionRoutes.DefaultRoute(Plan(arrived: true), null) == null);
 

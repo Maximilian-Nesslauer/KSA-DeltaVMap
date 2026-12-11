@@ -1,6 +1,5 @@
 using System;
 using DeltaVMap.Core;
-using HarmonyLib;
 using KSA;
 
 namespace DeltaVMap.Mission;
@@ -12,17 +11,6 @@ internal readonly record struct MissionHost(PartTree Tree, Vehicle? Vehicle, boo
 // Reads the mission plan of a craft (PartTree.VehicleMission) into a snapshot free of game types.
 internal static class MissionReader
 {
-    private static readonly AccessTools.FieldRef<VehicleMissionPlan, UniverseTime?>? ReturnedAt = BindReturnedAt();
-
-    private static AccessTools.FieldRef<VehicleMissionPlan, UniverseTime?>? BindReturnedAt()
-    {
-        // KSA 5901 does not report return completion.
-        var field = AccessTools.DeclaredField(typeof(VehicleMissionPlan), nameof(VehicleMissionPlan.ReturnedAt));
-        return field != null && field.FieldType == typeof(UniverseTime?) && !field.IsStatic
-            ? AccessTools.FieldRefAccess<VehicleMissionPlan, UniverseTime?>(field)
-            : null;
-    }
-
     // The craft of the staged delta-v readout, so the mission and the delta-v bar describe one
     // craft.
     internal static MissionHost? ResolveHost()
@@ -64,7 +52,10 @@ internal static class MissionReader
                 mission.CruiseSpeedC,
                 mission.Custom,
                 arrived,
-                Returned: ReturnedAt != null && ReturnedAt(mission).HasValue);
+                Returned: mission.ReturnedAt.HasValue,
+                // VehicleMissionSteps.FindReturn and FindHome only read the plan and the system.
+                ReturnBodyId: VehicleMissionSteps.FindReturn(mission)?.Id,
+                LowOrbitBodyId: mission.Start?.Body is { Length: > 0 } start ? start : VehicleMissionSteps.FindHome(mission)?.Id);
         }
         catch (Exception ex)
         {
