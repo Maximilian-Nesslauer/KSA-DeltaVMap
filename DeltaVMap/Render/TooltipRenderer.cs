@@ -5,6 +5,7 @@ using Brutal.ImGuiApi;
 using DeltaVMap.Core;
 using DeltaVMap.Dv;
 using DeltaVMap.Layout;
+using DeltaVMap.Mission;
 using DeltaVMap.Model;
 using KSA;
 
@@ -33,6 +34,7 @@ internal sealed class TooltipRenderer
     private object? _key;
     private double _keyScale;
     private bool _keyTime;
+    private SignalReading _keySignal;
 
     public void Reset()
     {
@@ -68,15 +70,15 @@ internal sealed class TooltipRenderer
     // body (mu, radii, SOI); it may be null for a node whose body is not in the graph, in
     // which case only the always-available facts are shown. showParking adds the parking
     // orbit of a star or barycenter, which a route can end at in a universe with several star
-    // systems, so a single-star map leaves it out.
-    public void Node(StateNode node, BodyLadder? ladder, bool showParking)
+    // systems, so a single-star map leaves it out. signal is the reach of the craft's antennas.
+    public void Node(StateNode node, BodyLadder? ladder, bool showParking, SignalReading signal)
     {
-        if (!IsCached(node, 1.0, showParking))
-            BuildNode(node, ladder, showParking);
+        if (!IsCached(node, 1.0, showParking, signal))
+            BuildNode(node, ladder, showParking, in signal);
         Show();
     }
 
-    private void BuildNode(StateNode node, BodyLadder? ladder, bool showParking)
+    private void BuildNode(StateNode node, BodyLadder? ladder, bool showParking, in SignalReading signal)
     {
         Astronomical body = node.Body;
         Add(node.Label);
@@ -129,6 +131,10 @@ internal sealed class TooltipRenderer
             bool usable = density > DeltaVCalculator.UsableAtmosphereDensity;
             AddDisabled(usable ? "Aerobraking / jet possible" : "Too thin to aerobrake");
         }
+
+        string signalLine = SignalReachText.TooltipLine(in signal);
+        if (signalLine.Length > 0)
+            Add(signalLine);
     }
 
     // Segment, dV, transfer time and formula for a hovered edge. game carries the fine
@@ -193,14 +199,15 @@ internal sealed class TooltipRenderer
         Show();
     }
 
-    private bool IsCached(object key, double dvScale, bool flag)
+    private bool IsCached(object key, double dvScale, bool flag, SignalReading signal = default)
     {
-        if (ReferenceEquals(key, _key) && dvScale == _keyScale && flag == _keyTime)
+        if (ReferenceEquals(key, _key) && dvScale == _keyScale && flag == _keyTime && signal == _keySignal)
             return true;
         _lines.Clear();
         _key = key;
         _keyScale = dvScale;
         _keyTime = flag;
+        _keySignal = signal;
         return false;
     }
 

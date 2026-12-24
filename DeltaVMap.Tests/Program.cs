@@ -2113,6 +2113,23 @@ static int RunMissionChecks()
         MissionText.Summary(new MissionRouteGoal("Mars", RouteEnd.Orbit, false, false), RouteArrival.Orbit, false, 1, 2) == "MARS, ORBIT, STOP 1 OF 2"
         && MissionText.Summary(new MissionRouteGoal("Mars", RouteEnd.Orbit, true, false), RouteArrival.Orbit, false, 1, 1) == "MARS, ORBIT, RETURN");
 
+    static string SignalTip(CraftReach reach) => SignalReachText.TooltipLine(new SignalReading(reach, "Earth"));
+    static (string, MissionTone) SignalAt(CraftReach reach, string target) => SignalReachText.TargetLine(new SignalReading(reach, "Earth"), target);
+    fails += Check("no signal reading shows no line",
+        SignalReachText.TooltipLine(default).Length == 0 && SignalReachText.TargetLine(default, "Mars").Text.Length == 0);
+    fails += Check("the signal lines of a body tooltip",
+        SignalTip(CraftReach.StationBody) == "Ground stations are on Earth"
+        && SignalTip(CraftReach.Always) == "Direct signal to Earth: always in range"
+        && SignalTip(CraftReach.PartOfOrbit) == "Direct signal to Earth: out of range for part of its orbit"
+        && SignalTip(CraftReach.Never) == "Direct signal to Earth: out of range"
+        && SignalTip(CraftReach.NoAntenna) == "Direct signal to Earth: no antenna");
+    fails += Check("the signal line of the route target",
+        SignalAt(CraftReach.StationBody, "Earth") == ("GROUND STATIONS ARE ON EARTH", MissionTone.Positive)
+        && SignalAt(CraftReach.Always, "Luna") == ("DIRECT SIGNAL TO EARTH: LUNA ALWAYS IN RANGE", MissionTone.Positive)
+        && SignalAt(CraftReach.PartOfOrbit, "Mars") == ("DIRECT SIGNAL TO EARTH: MARS OUT OF RANGE FOR PART OF ITS ORBIT", MissionTone.Pending)
+        && SignalAt(CraftReach.Never, "Pluto") == ("DIRECT SIGNAL TO EARTH: PLUTO OUT OF RANGE", MissionTone.Danger)
+        && SignalAt(CraftReach.NoAntenna, "Mars") == ("DIRECT SIGNAL TO EARTH: NO ANTENNA", MissionTone.Danger));
+
     fails += Check("no battery wins over a covered draw", PowerMath.Forecast(false, 100.0, 1.0, 5.0) == (DrainKind.NoBattery, 0.0));
     fails += Check("a covered draw does not drain", PowerMath.Forecast(true, 100.0, 5.0, 5.0) == (DrainKind.NotDraining, double.PositiveInfinity));
     fails += Check("a covered draw wins over an empty battery", PowerMath.Forecast(true, 0.0, 1.0, 5.0).Drain == DrainKind.NotDraining);

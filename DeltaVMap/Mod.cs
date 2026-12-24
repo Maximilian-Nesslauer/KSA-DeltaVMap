@@ -95,6 +95,7 @@ public sealed class Mod
         StockEstimate.Reset();
         StockEstimateLine.Reset();
         ProbePower.Reset();
+        SignalReachReader.Reset();
         LogHelper.Reset();
 #if DEBUG
         PerfTracker.Reset();

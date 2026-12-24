@@ -3,7 +3,9 @@ using System.Collections.Generic;
 using Brutal.ImGuiApi;
 using Brutal.Numerics;
 using DeltaVMap.Core;
+using DeltaVMap.Mission;
 using DeltaVMap.Route;
+using KSA;
 
 namespace DeltaVMap.Render;
 
@@ -25,7 +27,7 @@ internal readonly struct PanelResult
 
 // The right-hand route panel, in two parts. The body scrolls: the controls help, the legend,
 // the route toggles and the view section, each under a header that opens and closes, then the
-// per-segment breakdown, the interstellar leg when the route has one, the detail totals, for
+// per-segment breakdown with the signal reach at the target, the interstellar leg when the route has one, the detail totals, for
 // an interstellar route its verdict and fuel estimate, the mission block (MissionSection) and
 // last the stock planner button. The footer holds the headline total, the stock Mission
 // Planner's estimate for the route (StockEstimateLine), the vehicle dV bar and the probe power
@@ -60,6 +62,9 @@ internal sealed class RoutePanelRenderer
     // ImGui.TextDisabled reads its text as a printf format, so the "%" of the margin note is
     // doubled, else "12% piloting" prints a pointer for "%p".
     private string _marginLineFormat = "";
+
+    private (SignalReading Reading, string TargetId) _signalKey;
+    private (string Text, MissionTone Tone) _signalLine = ("", MissionTone.Muted);
 
     private string _barLabel = "";
     private float _barLabelW;
@@ -154,6 +159,7 @@ internal sealed class RoutePanelRenderer
 
         ImGui.SeparatorText("Breakdown"u8);
         DrawLineList(_breakdown);
+        DrawSignalLine(summary);
         if (leg != null)
         {
             leg.DrawControls();
@@ -388,6 +394,32 @@ internal sealed class RoutePanelRenderer
                 ImGui.Text(text);
         }
         ImGui.PopTextWrapPos();
+    }
+
+    // Whether the antennas of the craft reach the target of the route. The hover text is the game's
+    // own explanation of the check, and adds what it leaves out.
+    private void DrawSignalLine(RouteSummary summary)
+    {
+        Astronomical target = summary.Target.Body;
+        SignalReading reading = SignalReachReader.Get(target);
+        if (reading.Reach == CraftReach.None)
+            return;
+        var key = (reading, target.Id);
+        if (_signalKey != key)
+        {
+            _signalKey = key;
+            _signalLine = SignalReachText.TargetLine(in reading, target.Id);
+        }
+
+        ConsoleUi.StatusText(_signalLine.Text, _signalLine.Tone switch
+        {
+            MissionTone.Positive => StatusTone.Positive,
+            MissionTone.Pending => StatusTone.Pending,
+            MissionTone.Danger => StatusTone.Danger,
+            _ => StatusTone.Muted,
+        });
+        if (ImGui.IsItemHovered(ImGuiHoveredFlags.ForTooltip))
+            ConsoleWidgets.WrappedTooltip((StockSignalCheck.Explanation() + " Relays are not counted.").AsSpan());
     }
 
     private void DrawVehicleBar(double needed, double? availableDv)

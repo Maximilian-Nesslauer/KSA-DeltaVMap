@@ -2069,7 +2069,8 @@ internal sealed class MapWindow : ImGuiWindow
         if (state.Kind == StateKind.MinorGroup)
             _tooltips.MinorGroup(state);
         else
-            _tooltips.Node(state, _graph?.LadderFor(state.Body.Id), _graph?.HasSeveralSystems == true);
+            _tooltips.Node(state, _graph?.LadderFor(state.Body.Id), _graph?.HasSeveralSystems == true,
+                SignalReachReader.Get(state.Body));
     }
 
     // Rich edge tooltip: resolve the layout edge back to its game edge for the fine segment
