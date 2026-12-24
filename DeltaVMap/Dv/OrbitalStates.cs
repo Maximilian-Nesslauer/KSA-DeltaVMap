@@ -208,7 +208,7 @@ internal static class OrbitalStates
     // The rendezvous radius to use for a transfer. For closed orbits this matches the
     // EffectiveRadius the game itself uses. Open orbits (comets) have no usable apoapsis, so
     // (Apoapsis + Periapsis) / 2 would be garbage; their natural rendezvous point is the
-    // perihelion (closest approach to the hub). DeltaVCalculator.ConicTransfer matches the
+    // perihelion (closest approach to the hub). DirectTransfer matches the
     // comet's real (fast) perihelion speed there, so the perihelion is the rendezvous radius,
     // not a circular stand-in. The caller flags such transfers as approximate.
     //

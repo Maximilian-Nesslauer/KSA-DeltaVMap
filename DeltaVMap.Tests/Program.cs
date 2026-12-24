@@ -393,16 +393,31 @@ static int RunMathChecks()
     Console.WriteLine();
     Console.WriteLine("[math] delta-v engine checks");
 
-    // ConicTransfer must reduce exactly to Hohmann for two bound endpoints, so the verified
-    // planet-to-planet numbers do not move when comets route through the generalized form.
+    // A periapsis match at zero eccentricity is a plain Hohmann, so the form that prices a comet
+    // on an open orbit agrees with the planet-to-planet numbers.
     {
         double mu = 1.327e20;          // ~solar gravitational parameter
         double r1 = 1.496e11;          // Earth's orbit
         double r2 = 2.279e11;          // Mars's orbit
         DeltaVCalculator.Hohmann(mu, r1, r2, out double hd, out double ha);
-        DeltaVCalculator.ConicTransfer(mu, r1, false, 0.0, r2, false, 0.0, out double td, out double ta);
-        fails += Approx("ConicTransfer depart == Hohmann", td, hd, 1e-6);
-        fails += Approx("ConicTransfer arrive == Hohmann", ta, ha, 1e-6);
+        DeltaVCalculator.TransferBetweenSpeeds(mu, r1, DeltaVCalculator.PeriapsisSpeed(mu, r1, 0.0),
+            r2, DeltaVCalculator.PeriapsisSpeed(mu, r2, 0.0), out double td, out double ta);
+        fails += Approx("periapsis match depart == Hohmann", td, hd, 1e-6);
+        fails += Approx("periapsis match arrive == Hohmann", ta, ha, 1e-6);
+    }
+
+    // A flight from Earth to Phobos arrives at Mars with 2648 m/s of excess and meets Phobos deep in
+    // the well of Mars, where Phobos circles at 2137 m/s.
+    {
+        double mu = 4.282965e13;
+        double r = 9.3795e6;
+        double vPhobos = DeltaVCalculator.CircularSpeed(mu, r);
+        double excess = DeltaVCalculator.CarryExcessDown(mu, r, vPhobos, 2648.0);
+        fails += Approx("excess at Phobos", excess, 1881.13, 1e-5);
+        fails += Approx("excess without a well is the difference of the speeds",
+            DeltaVCalculator.CarryExcessDown(0.0, r, 500.0, 2000.0), 1500.0, 1e-9);
+        fails += Approx("a parabolic arrival leaves (sqrt(2) - 1) of the moon's speed",
+            DeltaVCalculator.CarryExcessDown(mu, r, vPhobos, 0.0), (Math.Sqrt(2.0) - 1.0) * vPhobos, 1e-9);
     }
 
     // PeriapsisSpeed: circular at e=0, escape (sqrt(2) circular) at e=1.
@@ -422,7 +437,8 @@ static int RunMathChecks()
         double rp = 0.9e11;
         double e = 3.0;
         DeltaVCalculator.Hohmann(mu, r1, rp, out _, out double circArrive);
-        DeltaVCalculator.ConicTransfer(mu, r1, false, 0.0, rp, true, e, out _, out double openArrive);
+        DeltaVCalculator.TransferBetweenSpeeds(mu, r1, DeltaVCalculator.CircularSpeed(mu, r1),
+            rp, DeltaVCalculator.PeriapsisSpeed(mu, rp, e), out _, out double openArrive);
         fails += Check("comet arrival dearer than circular", openArrive > circArrive);
     }
 

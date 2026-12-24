@@ -54,6 +54,8 @@ internal sealed class RoutePanelRenderer
 
     private const float BarHeight = 22f;
 
+    private const string DirectFlightNote = "The route is one direct flight, so its total is not the sum of the segments on the map.";
+
     private readonly List<(string Text, bool Disabled)> _breakdown = new();
     private readonly List<(string Text, bool Disabled)> _totals = new();
     private readonly StockPlannerButton _plannerButton = new();
@@ -365,6 +367,8 @@ internal sealed class RoutePanelRenderer
                 ? (seg.Label + ": aerobrake (0)", true)
                 : (seg.Label + ": " + Format.Dv(seg.Dv * scale), false));
         }
+        if (summary.DiffersFromSegments)
+            _breakdown.Add((DirectFlightNote, true));
 
         var input = new TotalsInput(
             OutboundDv: route != null && legView ? leg!.RouteTotal : summary.OutboundDv * scale,

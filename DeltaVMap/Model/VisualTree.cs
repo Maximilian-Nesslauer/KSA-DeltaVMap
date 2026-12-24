@@ -193,7 +193,7 @@ internal sealed class VisualTree
                 {
                     LadderNodes childLadder = BuildBodySubtree(child);
                     ConnectTransfer(rootLadder.LocalHub, childLadder.ArrivalAnchor,
-                        DirectTransfer(root.Body.Mu, rootLadder.LocalHubRadius, false, 0.0, TransferRadius(child), IsOpenOrbit(child), Ecc(child)));
+                        DirectTransfer.Compute(root.Body, rootLadder.LocalHubRadius, child.Body, 0.0));
                 });
 
                 spineTail = rootLadder.LocalHub;
@@ -212,9 +212,7 @@ internal sealed class VisualTree
                 if (!level.Hub.IsHubOnly)
                 {
                     LadderNodes hubLadder = BuildLadder(level.Hub, egoState: null, asDestination: false);
-                    // The spine child descends to the hub's low orbit; the open end here is
-                    // the spine child (r1), which is a comet only when the map is rooted at one.
-                    EdgeDv toHubLo = DirectTransfer(level.Hub.Body.Mu, TransferRadius(spineChild), IsOpenOrbit(spineChild), Ecc(spineChild), hubLadder.LocalHubRadius, false, 0.0);
+                    EdgeDv toHubLo = DirectTransfer.Compute(spineChild.Body, 0.0, level.Hub.Body, hubLadder.LocalHubRadius);
                     ConnectTransfer(hubNode, hubLadder.ArrivalAnchor, toHubLo);
                 }
 
@@ -339,7 +337,7 @@ internal sealed class VisualTree
             {
                 LadderNodes childLadder = BuildBodySubtree(child);
                 ConnectTransfer(ladder.LocalHub, childLadder.ArrivalAnchor,
-                    DirectTransfer(body.Body.Mu, ladder.LocalHubRadius, false, 0.0, TransferRadius(child), IsOpenOrbit(child), Ecc(child)));
+                    DirectTransfer.Compute(body.Body, ladder.LocalHubRadius, child.Body, 0.0));
             });
 
             return ladder;
@@ -740,37 +738,6 @@ internal sealed class VisualTree
         {
             Orbit orbit = ((IOrbiter)body.Astro).Orbit;
             return OrbitalStates.TransferRadius(orbit);
-        }
-
-        // A transfer to or from an open orbit (a comet, Unbound by Orbit.IsBound) is flagged
-        // approximate, matching the sibling-transfer path in DvCache. The hub side of a direct
-        // transfer is always a bound body, so only the non-hub endpoint is checked.
-        private static bool IsOpenOrbit(PhysicalNode body)
-        {
-            return !((IOrbiter)body.Astro).Orbit.IsBound();
-        }
-
-        // Eccentricity of a body's orbit, passed to DirectTransfer so an open (comet)
-        // endpoint can be velocity-matched at its perihelion. Never called on a system root
-        // (which has no orbit); the spine child always orbits something.
-        private static double Ecc(PhysicalNode body)
-        {
-            return ((IOrbiter)body.Astro).Orbit.Eccentricity;
-        }
-
-        // A within-SOI / direct transfer between two radii around a hub. Either end may be
-        // open (a comet), in which case its real perihelion speed is matched; a bound pair
-        // keeps the exact circular Hohmann. The open flags double as the IsApproximate mark.
-        private static EdgeDv DirectTransfer(double muHub, double r1, bool r1Open, double r1Ecc, double r2, bool r2Open, double r2Ecc)
-        {
-            double depart;
-            double arrive;
-            if (r1Open || r2Open)
-                DeltaVCalculator.ConicTransfer(muHub, r1, r1Open, r1Ecc, r2, r2Open, r2Ecc, out depart, out arrive);
-            else
-                DeltaVCalculator.Hohmann(muHub, r1, r2, out depart, out arrive);
-            double time = DeltaVCalculator.TransferTimeSeconds(muHub, r1, r2);
-            return new EdgeDv(depart, arrive, time, r1Open || r2Open);
         }
 
         // A star's or barycenter's one orbit rung is a wide parking orbit, not a low orbit above a

@@ -126,33 +126,11 @@ internal static class DeltaVCalculator
         dvArrive = Math.Abs(CircularSpeed(muHub, r2) * (1.0 - Math.Sqrt(2.0 * r1 / sum)));
     }
 
-    // Two-impulse transfer around a hub between two endpoints, one or both of which may be on
-    // an open (parabolic / hyperbolic) conic. This generalizes Hohmann: a bound endpoint moves
-    // at circular speed, but an open endpoint (a comet at its perihelion) moves far faster, at
-    // or above escape speed, so matching its velocity there costs much more than a circular
-    // Hohmann leg implies. rA / rB are the rendezvous radii (a bound body's effective radius,
-    // an open body's perihelion); openA / openB pick a velocity match against the true
-    // perihelion speed instead of the circular speed. With both ends bound this reduces
-    // exactly to Hohmann (verified in the offline tests), so the common path is unchanged and
-    // only comet transfers see the difference. Named apart from the TransferLegs struct (the
-    // route-level result of a transfer edge) to keep the two distinct where both appear.
-    public static void ConicTransfer(
-        double muHub,
-        double rA, bool openA, double eccentricityA,
-        double rB, bool openB, double eccentricityB,
-        out double dvA, out double dvB)
-    {
-        double aTransfer = (rA + rB) / 2.0;
-        double vBodyA = openA ? PeriapsisSpeed(muHub, rA, eccentricityA) : CircularSpeed(muHub, rA);
-        double vBodyB = openB ? PeriapsisSpeed(muHub, rB, eccentricityB) : CircularSpeed(muHub, rB);
-        dvA = Math.Abs(vBodyA - VisVivaSpeed(muHub, rA, aTransfer));
-        dvB = Math.Abs(vBodyB - VisVivaSpeed(muHub, rB, aTransfer));
-    }
-
     // Two-impulse transfer around a hub between two bodies that move at their own speeds v1 and
     // v2 at the rendezvous radii, while the transfer ellipse feels the hub's full mu. Stars of a
     // multiple system orbit their barycenter under a central mass that differs from the
-    // barycenter mass the vessel feels, so their speed is not the hub's circular speed. With
+    // barycenter mass the vessel feels, so their speed is not the hub's circular speed.
+    // A comet on an open orbit is met at its perihelion, where it is far faster still. With
     // v1 and v2 equal to the hub's circular speeds this is exactly Hohmann.
     public static void TransferBetweenSpeeds(double muHub, double r1, double v1, double r2, double v2, out double dv1, out double dv2)
     {
@@ -178,6 +156,13 @@ internal static class DeltaVCalculator
         double vPark = CircularSpeed(muBody, rLowOrbit);
         double vBurn = Math.Sqrt(vInf * vInf + 2.0 * muBody / rLowOrbit);
         return vBurn - vPark;
+    }
+
+    // The excess speed at a moon for a vessel that crosses the edge of its planet's sphere of
+    // influence at excess speed excess and meets the moon at radius r, where the moon moves at vBody.
+    public static double CarryExcessDown(double muPlanet, double r, double vBody, double excess)
+    {
+        return Math.Abs(Math.Sqrt(excess * excess + 2.0 * muPlanet / r) - vBody);
     }
 
     // The extra cost of a transfer between two orbits around one hub at a relative inclination,
