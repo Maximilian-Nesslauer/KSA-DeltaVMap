@@ -16,7 +16,7 @@ public sealed class Mod
 {
     private static bool _validationDumped;
 
-    private const string TestedGameVersion = "v2026.12.7.6067";
+    private const string TestedGameVersion = "v2026.12.16.6121";
 
     private readonly IModMenuService _modMenu;
     private IDisposable? _modMenuItem;
