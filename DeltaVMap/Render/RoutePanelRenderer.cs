@@ -378,8 +378,14 @@ internal sealed class RoutePanelRenderer
             else
                 AddLine(row.Label + ": " + Format.Dv(row.Dv * scale), false, row.Tooltip);
         }
+        if (options.Aerobraking && summary.HasAerobrakeOption && !summary.AerobrakeApplied)
+            AddLine($"A stop to aerobrake at {summary.AerobrakeBodyId} costs more than it saves, so the route flies direct.", true);
         if (summary.DiffersFromSegments)
-            AddLine(DirectFlightNote, true);
+        {
+            AddLine(summary.AerobrakeApplied && summary.AerobrakeBodyId != summary.Target.Body.Id
+                ? $"The route stops only at {summary.AerobrakeBodyId}, so its total is not the sum of the segments on the map."
+                : DirectFlightNote, true);
+        }
 
         var input = new TotalsInput(
             OutboundDv: route != null && legView ? leg!.RouteTotal : outbound * scale,

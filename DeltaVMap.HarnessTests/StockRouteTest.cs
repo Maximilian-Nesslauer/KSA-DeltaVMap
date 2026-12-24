@@ -9,7 +9,9 @@ namespace DeltaVMap.HarnessTests;
 
 // Every route between the low orbits of two bodies of one star system costs what the stock Mission
 // Planner's transfer costs, takes as long, and costs the same in both directions, also between
-// moons of different planets. The map's own formula, the fallback, gives the same figures.
+// moons of different planets. The map's own formula, the fallback, gives the same figures. A tick on
+// aerobraking never raises a total, and a map rooted at a star or barycenter without the vessel prices
+// every segment along its routes.
 public sealed class StockRouteTest : IHarnessTest
 {
     private const string Tag = "[dvmap-stock-route]";
@@ -42,6 +44,7 @@ public sealed class StockRouteTest : IHarnessTest
             DirectTransfer.UseStock = true;
             ok &= Check("the own formula prices the same routes", own.Count == stock.Count);
             ok &= CheckAerobrakeStop(graph);
+            ok &= CheckHubRoots(graph);
             ok &= CheckVesselOrbit(graph);
         }
         catch (Exception ex)
@@ -66,6 +69,10 @@ public sealed class StockRouteTest : IHarnessTest
         int withoutStock = 0;
         int failures = 0;
         double worst = 0.0;
+        int stops = 0;
+        int refused = 0;
+        int dearer = 0;
+        var brakes = new RouteOptions { ShowReturnTrip = true, Aerobraking = true, AerobrakingReturn = true };
         foreach (PhysicalNode from in graph.AllNodes)
         {
             if (from.IsHubOnly || !from.Ladder.CanHoldOrbit)
@@ -82,6 +89,17 @@ public sealed class StockRouteTest : IHarnessTest
 
                 RouteSummary route = RouteAccumulator.Accumulate(path, graph, new RouteOptions { ShowReturnTrip = true }, RouteContext.None);
                 routes[(from.Id, to.Id)] = route.OutboundDv;
+                RouteSummary braked = RouteAccumulator.Accumulate(path, graph, brakes, RouteContext.None);
+                if (braked.AerobrakeApplied && braked.AerobrakeBodyId != to.Id)
+                    stops++;
+                if (braked.HasAerobrakeOption && !braked.AerobrakeApplied)
+                    refused++;
+                if ((braked.OutboundDv > route.OutboundDv + 1e-6 || braked.ReturnDv > route.ReturnDv + 1e-6
+                    || braked.AerobrakeApplied != braked.OutboundDv < route.OutboundDv) && dearer++ < MaxLoggedFailures)
+                {
+                    HarnessLog.Line(FormattableString.Invariant(
+                        $"{Tag} {from.Id} -> {to.Id}: {route.OutboundDv:F1} m/s back {route.ReturnDv:F1}, aerobraked {braked.OutboundDv:F1} back {braked.ReturnDv:F1}"));
+                }
                 bool finite = double.IsFinite(route.OutboundDv) && route.OutboundDv >= 0.0;
                 bool sameBack = Near(route.ReturnDv, route.OutboundDv, 1e-9);
 
@@ -124,6 +142,8 @@ public sealed class StockRouteTest : IHarnessTest
         }
         HarnessLog.Line(FormattableString.Invariant(
             $"{Tag} {what}: {routes.Count} routes, {compared} compared with stock ({acrossPlanets} across planets), worst difference {worst * 100.0:F4} %, {withoutStock} without a stock figure"));
+        HarnessLog.Line($"{Tag} {what}: aerobraking stops on the way of {stops} routes and would cost more on {refused}");
+        ok &= Check($"{what}: aerobraking never raises a total and applies only where it saves", dearer == 0);
         ok &= Check($"{what}: routes across planets were compared", acrossPlanets > 0);
         ok &= Check($"{what}: every route matches stock within 0.1 percent and is finite", failures == 0);
         ok &= Check($"{what}: every route costs the same in both directions", asymmetric == 0);
@@ -171,6 +191,9 @@ public sealed class StockRouteTest : IHarnessTest
         return Check("the direct route to Phobos has two burns and differs from the segments", direct.Segments.Count == 2 && direct.DiffersFromSegments)
             & Check("the aerobrake at Mars saves the capture there",
                 braked.AerobrakeBodyId == "Mars" && braked.Segments.Count == 4 && braked.Segments[1].Aerobraked && braked.OutboundDv < direct.OutboundDv)
+            & Check("a stop in the low orbit of Jupiter is refused for Europa",
+                Route(graph, "Earth", "Europa", new RouteOptions { Aerobraking = true }) is not { } europa
+                || (europa.HasAerobrakeOption && !europa.AerobrakeApplied && europa.Segments.Count == 2))
             & Check("the way back is the direct flight", Near(braked.ReturnDv, direct.OutboundDv, 1e-9))
             & Check("a route along one segment does not differ from it", Route(graph, "Earth", "Mars", new RouteOptions()) is { DiffersFromSegments: false });
     }
@@ -184,6 +207,66 @@ public sealed class StockRouteTest : IHarnessTest
             && RouteFinder.FindPath(origin, target) is { } path
             ? RouteAccumulator.Accumulate(path, graph, options, RouteContext.None)
             : null;
+    }
+
+    // Without an orbit to leave from a route pays the segments of the map one by one, the links to
+    // the planets are free, and a planet entered along such a link takes no aerobrake.
+    private static bool CheckHubRoots(SystemGraph graph)
+    {
+        int roots = 0;
+        int routes = 0;
+        int moons = 0;
+        int failures = 0;
+        var options = new RouteOptions { ShowReturnTrip = true };
+        foreach (PhysicalNode root in graph.AllNodes)
+        {
+            if (!root.IsHubOnly)
+                continue;
+            roots++;
+            VisualTree tree = VisualTree.Build(graph, new DvCache(), root, null, BuildOptions.Default);
+            foreach (PhysicalNode to in graph.AllNodes)
+            {
+                if (ReferenceEquals(to, root) || tree.FindBodyNode(to.Id, StateKind.LowOrbit) is not { } target
+                    || RouteFinder.FindPath(tree.Root, target) is not { } path)
+                    continue;
+                RouteSummary route = RouteAccumulator.Accumulate(path, graph, options, RouteContext.None);
+                if (route.Interstellar != null)
+                    continue;
+
+                routes++;
+                double expected = 0.0;
+                string? entered = null;
+                foreach (RouteStep step in path.Steps)
+                {
+                    Edge edge = step.Edge;
+                    if (edge.IsTransfer)
+                    {
+                        moons++;
+                        TransferLegs legs = TransferBurns.ComputeLegs(edge, graph.LadderFor);
+                        expected += legs.Total;
+                        if (OrbitalStates.HasUsableAtmosphere(legs.ArriveBody))
+                            entered = legs.ArriveBody.Id;
+                    }
+                    else if (!edge.IsStructural)
+                    {
+                        expected += edge.LadderDv;
+                    }
+                }
+                RouteSummary braked = RouteAccumulator.Accumulate(path, graph, new RouteOptions { Aerobraking = true }, RouteContext.None);
+                bool named = route.Segments.TrueForAll(s => !Enum.TryParse(s.Label.Split(' ')[0], out SegmentKind kind) || s.Label.Contains(' '));
+                bool ok = Near(route.OutboundDv, expected, 1e-9) && Near(route.ReturnDv, expected, 1e-9) && named
+                    && route.AerobrakeBodyId == entered && braked.OutboundDv <= route.OutboundDv
+                    && braked.AerobrakeApplied == (entered != null) && route.Steps == null;
+                if (!ok && failures++ < MaxLoggedFailures)
+                {
+                    HarnessLog.Line(FormattableString.Invariant(
+                        $"{Tag} {root.Id} -> {to.Id}: {route.OutboundDv:F1} back {route.ReturnDv:F1} m/s, segments {expected:F1}, aerobrake at {route.AerobrakeBodyId ?? "none"}: {string.Join(", ", route.Segments.ConvertAll(s => s.Label))}"));
+                }
+            }
+        }
+        HarnessLog.Line($"{Tag} {roots} stars and barycenters as the root, {routes} routes, {moons} transfers on them");
+        return Check("a map rooted at a star was checked with routes to moons", roots > 0 && moons > 0)
+            & Check("a route from a star without the vessel pays every segment and names its burns", failures == 0);
     }
 
     // A vessel in a higher orbit leaves from there, without going down to the low orbit first.

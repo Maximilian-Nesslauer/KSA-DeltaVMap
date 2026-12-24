@@ -50,7 +50,7 @@ internal static class RouteRows
                     stages = NoStageLeft;
             }
             outbound += dv;
-            rows.Add(new RouteRow(segment.Label, dv, segment.Aerobraked, Tooltip(summary, segment, stages, ofCraft)));
+            rows.Add(new RouteRow(segment.Label, dv, segment.Aerobraked, Tooltip(segment, stages, ofCraft)));
         }
 
         if (craft == null || summary.ReturnStart >= craft.Length)
@@ -62,7 +62,7 @@ internal static class RouteRows
         return (outbound, back);
     }
 
-    private static string Tooltip(RouteSummary summary, RouteSegment segment, string stages, bool ofCraft)
+    private static string Tooltip(RouteSegment segment, string stages, bool ofCraft)
     {
         var lines = new List<string>(3);
         if (stages.Length > 0)
@@ -71,8 +71,7 @@ internal static class RouteRows
             lines.Add("Coast after this burn: " + Format.Duration(segment.CoastSeconds) + ".");
         if (segment.Kind == SegmentKind.Ascent)
         {
-            bool reserve = segment.Step >= 0 && summary.Steps?[segment.Step] is { TypedDv: not null };
-            lines.Add(reserve ? LandingReserve : ofCraft ? CraftLosses : ReferenceCraftText);
+            lines.Add(segment.IsLandingReserve ? LandingReserve : ofCraft ? CraftLosses : ReferenceCraftText);
         }
         return string.Join("\n", lines);
     }

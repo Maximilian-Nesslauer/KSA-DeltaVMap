@@ -22,8 +22,13 @@ internal static class StockEstimateLine
     private const string Tooltip =
         "The delta-v the stock Mission Planner needs for this route with this craft: its margin from the game "
         + "settings, the launch and landing losses for the craft's thrust and size, and the stages in the order "
-        + "they fire. It follows the steps of the route from where it starts, aerobrakes included, so it differs "
-        + "from the total above by the margin and the plane change. A landing in air counts the map's reserve.";
+        + "they fire. It follows the burns of the route from where it starts, aerobrakes included, with the map's "
+        + "reserve for a landing in air. It leaves out a plane change and the capture into an ellipse at a flyby.";
+    private const string QuickPlanTooltip =
+        "The delta-v the stock Mission Planner needs for this trip with this craft: its margin from the game "
+        + "settings, the launch and landing losses for the craft's thrust and size, and the stages in the order "
+        + "they fire. The planner cannot follow this route burn by burn, so this is its own quick plan for the trip, "
+        + "with its own orbits and aerobrakes, and it can differ from the total above.";
     private const string ShortTooltip =
         "The part of the Mission Planner estimate that the craft's stages cannot give.";
 
@@ -82,7 +87,7 @@ internal static class StockEstimateLine
 
         ConsoleStyle.PushValueFont();
         ImGui.TextColored(in ConsoleStyle.TextMuted, _neededText);
-        ConsoleWidgets.ItemTooltip(Tooltip.AsSpan());
+        ConsoleWidgets.ItemTooltip((value.Steps != null ? Tooltip : QuickPlanTooltip).AsSpan());
         if (showsShort)
         {
             ImGui.TextColored(in ConsoleStyle.Danger, _shortText);

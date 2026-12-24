@@ -25,6 +25,9 @@ internal sealed class RouteSegment
     // The change from the orbit a vessel is in to the low orbit the flight leaves from. The Mission
     // Planner leaves from the vessel's own orbit, so its figures replace this burn.
     public bool LeavesStartOrbit { get; init; }
+
+    // A landing in usable air, whose figure is the map's own reserve (OrbitalStates.ComputeDescent).
+    public bool IsLandingReserve { get; init; }
 }
 
 // One step of a route as the Mission Planner plans it. MapDv is the map's own figure for it,
@@ -119,7 +122,8 @@ internal sealed class RouteSummary
     // they do, so its cost is not the sum of the figures drawn along it.
     public bool DiffersFromSegments { get; set; }
 
-    // Outbound aerobrake (the destination, or the last body with air on the way there).
+    // Outbound aerobrake (the destination, or the last body with air on the way there). Applied stays
+    // false for a planet on the way when stopping there costs more than the direct flight.
     public bool HasAerobrakeOption { get; set; }
     public string? AerobrakeBodyId { get; set; }
     public bool AerobrakeApplied { get; set; }
@@ -168,14 +172,16 @@ internal static class RouteAccumulator
         Func<string, BodyLadder?> ladderFor = graph.LadderFor;
         var summary = new RouteSummary { Origin = path.Origin, Target = path.Target };
 
-        string? aeroId = AerobrakeBody(path, ladderFor);
+        (int first, int last) = FlightSteps(path);
+        string? aeroId = AerobrakeBody(path, stopsAtLinks: first >= 0, ladderFor);
         summary.HasAerobrakeOption = aeroId != null;
         summary.AerobrakeBodyId = aeroId;
-        bool aero = options.Aerobraking && aeroId != null;
-        summary.AerobrakeApplied = aero;
+        string? brakeId = options.Aerobraking ? aeroId : null;
 
-        (int first, int last) = FlightSteps(path);
-        List<Flight>? flights = first >= 0 ? Flights(path, aero ? aeroId : null, ladderFor) : null;
+        // Without flights the route starts at a star or barycenter with no orbit to leave from, so it
+        // has no direct flight and pays the segments of the map one by one.
+        List<Flight>? flights = first >= 0 ? Flights(path, brakeId, ladderFor) : null;
+        summary.AerobrakeApplied = brakeId != null && (flights == null || flights.Exists(f => f.Aerobraked));
 
         double outbound = 0.0;
         double baseSum = 0.0;
@@ -207,6 +213,17 @@ internal static class RouteAccumulator
                 continue;
             }
 
+            if (e.IsStructural)
+                continue;
+            if (e.IsTransfer)
+            {
+                TransferLegs legs = TransferBurns.ComputeLegs(e, ladderFor);
+                AddFlight(summary, new Flight(legs, step.Forward && legs.ArriveBody.Id == brakeId), ref outbound, ref baseSum);
+                ladderReturn += legs.Total;
+                summary.TransferTimeSeconds += legs.TransferTimeSeconds;
+                continue;
+            }
+
             // The flight leaves from the orbit the route starts in, and its arrival burn already
             // ends in low orbit.
             if (flights != null && (e.Kind == SegmentKind.Capture || (i < first && LeavesFromOwnOrbit(path.Origin, e))))
@@ -217,7 +234,8 @@ internal static class RouteAccumulator
             // atmosphere, so pick by direction.
             int planned = plan.AddLadder(step, out bool leavesStartOrbit);
             AddSegment(summary, ref outbound, ref baseSum, LadderLabel(e, step.Forward), LadderDv(e, step.Forward),
-                e.Kind, e.IsApproximate, aerobraked: false, step: planned, leavesStartOrbit: leavesStartOrbit);
+                e.Kind, e.IsApproximate, aerobraked: false, step: planned, leavesStartOrbit: leavesStartOrbit,
+                landingReserve: IsLandingReserve(e, step.Forward));
             ladderReturn += LadderDv(e, !step.Forward);
             if (leavesStartOrbit)
                 summary.ReturnRaiseDv += LadderDv(e, !step.Forward);
@@ -272,6 +290,7 @@ internal static class RouteAccumulator
         private readonly List<RouteStop> _backFromTarget = new();
         private readonly List<RouteStop> _backAtOrigin = new();
         private readonly StateNode _origin;
+        private readonly string _targetId;
         private readonly bool _endsInEllipse;
         private readonly bool _flies;
         private bool _flown;
@@ -281,6 +300,7 @@ internal static class RouteAccumulator
         public StepPlan(RoutePath path, List<Flight>? flights, Func<string, BodyLadder?> ladderFor)
         {
             _origin = path.Origin;
+            _targetId = path.Target.Body.Id;
             _flies = flights != null;
             _endsInEllipse = flights != null && EndsInEllipse(path);
             _valid = Plannable(path.Origin, ladderFor) && Plannable(path.Target, ladderFor)
@@ -306,9 +326,9 @@ internal static class RouteAccumulator
             if (e.Kind == SegmentKind.Ascent)
             {
                 RouteStop surface = Surface(e, step.Forward);
-                // The reserve for a landing in air counts from the low orbit, so it does not hold the
-                // way down there.
-                _valid &= !(_lowered && surface.TypedDv != null);
+                // The reserve for a landing in air counts from the low orbit, so without a flight in
+                // between it does not hold the way down there.
+                _valid &= !(_lowered && !_flown && surface.TypedDv != null);
                 _out.Add(surface);
                 (_flown || !_flies ? _backFromTarget : _backAtOrigin).Insert(0, Surface(e, !step.Forward));
                 return _out.Count - 1;
@@ -328,7 +348,7 @@ internal static class RouteAccumulator
             double dv = LadderDv(e, landing);
             if (!landing)
                 return new RouteStop(VehicleMissionStepKind.Launch, e.From.Body, dv);
-            bool air = OrbitalStates.HasUsableAtmosphere(e.From.Body);
+            bool air = IsLandingReserve(e, landing);
             return new RouteStop(VehicleMissionStepKind.Land, e.From.Body, dv, air, air ? dv : null);
         }
 
@@ -337,7 +357,7 @@ internal static class RouteAccumulator
             _flown = true;
             TransferLegs legs = flight.Legs;
             _out.Add(new RouteStop(VehicleMissionStepKind.Transfer, legs.ArriveBody, legs.DepartBurn));
-            if (_endsInEllipse)
+            if (_endsInEllipse && legs.ArriveBody.Id == _targetId)
             {
                 _out.Add(new RouteStop(VehicleMissionStepKind.Flyby, legs.ArriveBody, 0.0));
                 return (_out.Count - 2, -1);
@@ -399,14 +419,15 @@ internal static class RouteAccumulator
     }
 
     // The last body with usable air that the route enters from outside, the destination or a planet
-    // on the way to one of its moons.
-    private static string? AerobrakeBody(RoutePath path, Func<string, BodyLadder?> ladderFor)
+    // on the way to one of its moons. A structural link enters a body only when the route flies along
+    // it (stopsAtLinks).
+    private static string? AerobrakeBody(RoutePath path, bool stopsAtLinks, Func<string, BodyLadder?> ladderFor)
     {
         string? id = null;
         foreach (RouteStep step in path.Steps)
         {
             Edge e = step.Edge;
-            if (!step.Forward || !(e.IsTransfer || e.IsStructural) || e.To.Kind is StateKind.Hub or StateKind.YouAreHere)
+            if (!step.Forward || !(e.IsTransfer || (stopsAtLinks && e.IsStructural)) || e.To.Kind is StateKind.Hub or StateKind.YouAreHere)
                 continue;
             if (e.To.Body.Id != e.From.Body.Id && HasUsableAtmosphere(e.To.Body, ladderFor))
                 id = e.To.Body.Id;
@@ -415,19 +436,24 @@ internal static class RouteAccumulator
     }
 
     // The direct flight, or with an aerobrake at a planet on the way the flight there and the one
-    // from its low orbit to the destination.
+    // from its low orbit to the destination. The stop is taken only when it is cheaper: at a small
+    // planet like Mars the saved capture outweighs it, but climbing out of the low orbit of a gas
+    // giant costs far more.
     private static List<Flight> Flights(RoutePath path, string? aerobrakeId, Func<string, BodyLadder?> ladderFor)
     {
         if (aerobrakeId == null || aerobrakeId == path.Target.Body.Id)
             return new List<Flight>(1) { DirectFlight(path, ladderFor) with { Aerobraked = aerobrakeId != null } };
 
+        Flight direct = DirectFlight(path, ladderFor);
         BodyLadder via = LadderOf(aerobrakeId, ladderFor);
         var stop = (Astronomical)via.Body;
-        return new List<Flight>(2)
+        var withStop = new List<Flight>(2)
         {
             new(TransferBurns.Between(path.Origin.Body, DepartRadius(path.Origin, ladderFor), stop, via.LowOrbitRadius, toEllipse: false, ladderFor), true),
             new(TransferBurns.Between(stop, via.LowOrbitRadius, path.Target.Body, ArrivalRadius(path, ladderFor), EndsInEllipse(path), ladderFor), false)
         };
+        double stopCost = withStop[0].Legs.DepartBurn + withStop[1].Legs.Total;
+        return stopCost < direct.Legs.Total ? withStop : new List<Flight>(1) { direct };
     }
 
     private static Flight DirectFlight(RoutePath path, Func<string, BodyLadder?> ladderFor)
@@ -473,6 +499,11 @@ internal static class RouteAccumulator
     private static double LadderDv(Edge e, bool forward)
     {
         return e.Kind == SegmentKind.Ascent && forward ? e.DescentDv : e.LadderDv;
+    }
+
+    private static bool IsLandingReserve(Edge e, bool forward)
+    {
+        return e.Kind == SegmentKind.Ascent && forward && OrbitalStates.HasUsableAtmosphere(e.From.Body);
     }
 
     // The first step of the interstellar leg: the Interstellar edge, or for an origin on an open
@@ -568,13 +599,14 @@ internal static class RouteAccumulator
             AddFlight(summary, new Flight(legs, false), ref outbound, ref baseSum);
             return;
         }
-        AddSegment(summary, ref outbound, ref baseSum, LadderLabel(e, step.Forward), LadderDv(e, step.Forward), e.Kind, e.IsApproximate, aerobraked: false);
+        AddSegment(summary, ref outbound, ref baseSum, LadderLabel(e, step.Forward), LadderDv(e, step.Forward), e.Kind, e.IsApproximate, aerobraked: false,
+            landingReserve: IsLandingReserve(e, step.Forward));
     }
 
     private static void AddSegment(
         RouteSummary summary, ref double outbound, ref double baseSum,
         string label, double baseDv, SegmentKind kind, bool approx, bool aerobraked, double coastSeconds = 0.0,
-        int step = -1, bool leavesStartOrbit = false)
+        int step = -1, bool leavesStartOrbit = false, bool landingReserve = false)
     {
         double finalDv = aerobraked ? 0.0 : baseDv;
         outbound += finalDv;
@@ -588,7 +620,8 @@ internal static class RouteAccumulator
             Aerobraked = aerobraked,
             CoastSeconds = coastSeconds,
             Step = step,
-            LeavesStartOrbit = leavesStartOrbit
+            LeavesStartOrbit = leavesStartOrbit,
+            IsLandingReserve = landingReserve
         });
     }
 
