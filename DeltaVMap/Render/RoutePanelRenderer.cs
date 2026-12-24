@@ -57,6 +57,10 @@ internal sealed class RoutePanelRenderer
     private const string DirectFlightNote = "The route is one direct flight, so its total is not the sum of the segments on the map.";
 
     private readonly List<(string Text, bool Disabled)> _breakdown = new();
+    // The hover text of each breakdown line, empty for a line without one.
+    private readonly List<string> _breakdownTips = new();
+    private readonly List<RouteRow> _rows = new();
+    private StockEstimateFigure? _estimate;
     private readonly List<(string Text, bool Disabled)> _totals = new();
     private readonly StockPlannerButton _plannerButton = new();
     private TextKey? _textKey;
@@ -87,12 +91,15 @@ internal sealed class RoutePanelRenderer
         bool PlaneChange,
         bool ReturnTrip,
         int SectionVersion,
-        bool SectionView);
+        bool SectionView,
+        StockEstimateFigure? Estimate);
 
     public void Reset()
     {
         _breakdown.Clear();
+        _breakdownTips.Clear();
         _totals.Clear();
+        _estimate = null;
         _textKey = null;
         _barNeededKey = long.MinValue;
     }
@@ -157,10 +164,11 @@ internal sealed class RoutePanelRenderer
         }
 
         InterstellarSection? leg = interstellar ? section : null;
+        _estimate = MissionSection.ShowStockEstimate ? StockEstimateLine.Update(summary, options, leg) : null;
         EnsureText(options, view, summary, leg);
 
         ImGui.SeparatorText("Breakdown"u8);
-        DrawLineList(_breakdown);
+        DrawLineList(_breakdown, _breakdownTips);
         DrawSignalLine(summary);
         if (leg != null)
         {
@@ -211,7 +219,7 @@ internal sealed class RoutePanelRenderer
         if (_headline.MarginLine.Length > 0)
             ImGui.TextDisabled(_marginLineFormat);
         if (MissionSection.ShowStockEstimate)
-            StockEstimateLine.Draw(summary, options, leg);
+            StockEstimateLine.Draw();
         DrawVehicleBar(_headline.Needed, availableDv);
         if (mission is { HasFooterLine: true })
             mission.DrawFooterLine();
@@ -343,36 +351,39 @@ internal sealed class RoutePanelRenderer
     private void EnsureText(RouteOptions options, ViewOptions view, RouteSummary summary, InterstellarSection? leg)
     {
         var key = new TextKey(summary, view.DvScale, view.PilotingMarginPercent, options.IncludePlaneChange,
-            options.ShowReturnTrip, leg?.ViewVersion ?? 0, leg?.HasView ?? false);
+            options.ShowReturnTrip, leg?.ViewVersion ?? 0, leg?.HasView ?? false, _estimate);
         if (_textKey == key)
             return;
         _textKey = key;
         _breakdown.Clear();
+        _breakdownTips.Clear();
+        (double outbound, double back) = RouteRows.Build(summary, in _estimate, _rows);
 
         double scale = view.DvScale;
         InterstellarRoute? route = summary.Interstellar;
         bool legView = leg is { HasView: true };
-        for (int i = 0; i <= summary.Segments.Count; i++)
+        for (int i = 0; i <= _rows.Count; i++)
         {
             if (route != null && i == route.BreakdownIndex && legView)
             {
-                _breakdown.Add((leg!.DepartLine, false));
-                _breakdown.Add((leg.CoastLine, true));
-                _breakdown.Add((leg.CaptureLine, false));
+                AddLine(leg!.DepartLine, false);
+                AddLine(leg.CoastLine, true);
+                AddLine(leg.CaptureLine, false);
             }
-            if (i == summary.Segments.Count)
+            if (i == _rows.Count)
                 break;
-            RouteSegment seg = summary.Segments[i];
-            _breakdown.Add(seg.Aerobraked
-                ? (seg.Label + ": aerobrake (0)", true)
-                : (seg.Label + ": " + Format.Dv(seg.Dv * scale), false));
+            RouteRow row = _rows[i];
+            if (row.Aerobraked)
+                AddLine(row.Label + ": aerobrake (0)", true, row.Tooltip);
+            else
+                AddLine(row.Label + ": " + Format.Dv(row.Dv * scale), false, row.Tooltip);
         }
         if (summary.DiffersFromSegments)
-            _breakdown.Add((DirectFlightNote, true));
+            AddLine(DirectFlightNote, true);
 
         var input = new TotalsInput(
-            OutboundDv: route != null && legView ? leg!.RouteTotal : summary.OutboundDv * scale,
-            ReturnDv: summary.ReturnDv * scale,
+            OutboundDv: route != null && legView ? leg!.RouteTotal : outbound * scale,
+            ReturnDv: back * scale,
             PlaneChangeDv: options.IncludePlaneChange ? summary.PlaneChangeDv * scale : 0.0,
             TransferTimeSeconds: summary.TransferTimeSeconds,
             AerobrakeBodyId: summary.AerobrakeApplied ? summary.AerobrakeBodyId : null,
@@ -385,8 +396,14 @@ internal sealed class RoutePanelRenderer
         _marginLineFormat = _headline.MarginLine.Replace("%", "%%");
     }
 
+    private void AddLine(string text, bool disabled, string tooltip = "")
+    {
+        _breakdown.Add((text, disabled));
+        _breakdownTips.Add(tooltip);
+    }
+
     // The lines wrap at the panel edge, so a long label never pushes its figure out of view.
-    private static void DrawLineList(List<(string Text, bool Disabled)> lines)
+    private static void DrawLineList(List<(string Text, bool Disabled)> lines, List<string>? tooltips = null)
     {
         ImGui.PushTextWrapPos(0f);
         for (int i = 0; i < lines.Count; i++)
@@ -396,6 +413,8 @@ internal sealed class RoutePanelRenderer
                 ImGui.TextDisabled(text);
             else
                 ImGui.Text(text);
+            if (tooltips != null && tooltips[i].Length > 0)
+                ConsoleWidgets.ItemTooltip(tooltips[i].AsSpan());
         }
         ImGui.PopTextWrapPos();
     }

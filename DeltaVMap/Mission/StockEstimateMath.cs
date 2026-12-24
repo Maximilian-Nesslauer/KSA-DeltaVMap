@@ -1,11 +1,21 @@
 using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Text;
 using DeltaVMap.Core;
 
 namespace DeltaVMap.Mission;
 
+// What the stock Mission Planner needs for one step of a route with the craft, without its margin.
+// Dv is NaN where the craft has no engine left for a launch or landing, because stock then leaves the
+// losses out. StageText names the stages that fly the step, empty when it takes no burn.
+internal readonly record struct StepFigure(double Dv, string StageText);
+
 // The stock Mission Planner's figure for a route: the delta-v it needs with the planner's margin
-// and its launch and landing losses, and the part of it that the craft's stages cannot give.
-internal readonly record struct StockEstimateFigure(double Needed, double Short);
+// and its launch and landing losses, and the part of it that the craft's stages cannot give. Steps
+// has one entry per RouteSummary.Steps, null for a route the planner cannot follow step by step.
+// StartCaptureDv is the capture of a vessel that still falls in on an open orbit, which comes first.
+internal readonly record struct StockEstimateFigure(double Needed, double Short, StepFigure[]? Steps = null, double StartCaptureDv = 0.0);
 
 // The arithmetic the stock Mission Planner keeps private (VehicleMissionPlannerWindow.FillStages,
 // Share and FindFrontalArea), mirrored so the map feeds stock's delta-v walk the same inputs, and
@@ -53,6 +63,21 @@ internal static class StockEstimateMath
     public static int PressureRatingIndex(int sequence, int pressure, int pressureCount)
     {
         return sequence * (pressureCount + 1) + pressure + 1;
+    }
+
+    // numbers are in firing order and hold no duplicates.
+    public static string StageText(IReadOnlyList<int> numbers)
+    {
+        if (numbers.Count == 0)
+            return "";
+        var text = new StringBuilder(numbers.Count == 1 ? "Flown by stage " : "Flown by stages ");
+        for (int i = 0; i < numbers.Count; i++)
+        {
+            if (i > 0)
+                text.Append(i == numbers.Count - 1 ? " and " : ", ");
+            text.Append(numbers[i].ToString(CultureInfo.InvariantCulture));
+        }
+        return text.ToString();
     }
 
     public static string NeededLine(double needed)

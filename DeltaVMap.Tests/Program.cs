@@ -1844,6 +1844,10 @@ static int RunStockEstimateChecks()
     Console.WriteLine("[stock-estimate] mirrored planner inputs and the estimate line");
 
     fails += Approx("exhaust speed of 300 s", StockEstimateMath.ExhaustSpeed(300f), 2941.995, 1e-12);
+    fails += Check("no stage text without a burn", StockEstimateMath.StageText(Array.Empty<int>()) == "");
+    fails += Check("one stage", StockEstimateMath.StageText(new[] { 3 }) == "Flown by stage 3");
+    fails += Check("two stages", StockEstimateMath.StageText(new[] { 1, 2 }) == "Flown by stages 1 and 2");
+    fails += Check("three stages", StockEstimateMath.StageText(new[] { 1, 2, 3 }) == "Flown by stages 1, 2 and 3");
     fails += Approx("frontal area of a 2 m by 4 m box", StockEstimateMath.FrontalArea(-1.0, 1.0, -2.0, 2.0), 2.0 * Math.PI, 1e-12);
     fails += Check("no frontal area without depth", StockEstimateMath.FrontalArea(1.0, 1.0, -2.0, 2.0) == 0.0);
     fails += Check("no frontal area for an empty box", StockEstimateMath.FrontalArea(0.0, -1.0, 0.0, -1.0) == 0.0);

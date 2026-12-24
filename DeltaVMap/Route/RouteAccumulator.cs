@@ -17,7 +17,26 @@ internal sealed class RouteSegment
 
     // The coast that follows this burn, zero for a burn without one.
     public double CoastSeconds { get; init; }
+
+    // The entry of RouteSummary.Steps this burn belongs to, -1 for a burn the Mission Planner has no
+    // step for.
+    public int Step { get; init; } = -1;
+
+    // The change from the orbit a vessel is in to the low orbit the flight leaves from. The Mission
+    // Planner leaves from the vessel's own orbit, so its figures replace this burn.
+    public bool LeavesStartOrbit { get; init; }
 }
+
+// One step of a route as the Mission Planner plans it. MapDv is the map's own figure for it,
+// TypedDv a figure the planner takes instead of its own, and Altitude the height of an orbit above
+// the mean radius when it is not the planner's low orbit.
+internal readonly record struct RouteStop(
+    VehicleMissionStepKind Kind,
+    Astronomical Body,
+    double MapDv,
+    bool Aerobrake = false,
+    double? TypedDv = null,
+    double? Altitude = null);
 
 // What the route accumulator needs to know about the controlled vessel, read once per route
 // by the window. FromVessel is true when the vessel parks at the route's departure body
@@ -112,6 +131,16 @@ internal sealed class RouteSummary
 
     public List<RouteSegment> Segments { get; } = new();
 
+    // The whole route as steps of the Mission Planner, the way back from ReturnStart on. Null when
+    // the planner has no such route or prices it wrongly: an orbit other than the low one at the
+    // destination, a comet on an open orbit, a star (the planner parks 10 km above it) or a body too
+    // small to orbit.
+    public IReadOnlyList<RouteStop>? Steps { get; set; }
+    public int ReturnStart { get; set; }
+
+    // The part of ReturnDv that no step holds: back from the low orbit to the orbit it started in.
+    public double ReturnRaiseDv { get; set; }
+
     public InterstellarRoute? Interstellar { get; set; }
 
     public bool IsEmpty => Segments.Count == 0 && Interstellar == null;
@@ -153,6 +182,7 @@ internal static class RouteAccumulator
 
         // The return of the ladder steps, each in the other direction.
         double ladderReturn = 0.0;
+        var plan = new StepPlan(path, flights, ladderFor);
         double mapSum = 0.0;
 
         for (int i = 0; i < path.Steps.Count; i++)
@@ -169,7 +199,10 @@ internal static class RouteAccumulator
                 if (i == first)
                 {
                     foreach (Flight flight in flights)
-                        AddFlight(summary, flight, ref outbound, ref baseSum);
+                    {
+                        (int transfer, int arrival) = plan.AddFlight(flight);
+                        AddFlight(summary, flight, ref outbound, ref baseSum, transfer, arrival);
+                    }
                 }
                 continue;
             }
@@ -182,9 +215,12 @@ internal static class RouteAccumulator
             // A within-SOI ladder edge carries its own exact, direction-symmetric dV,
             // except an Ascent edge: landing is cheaper than ascending on a body with an
             // atmosphere, so pick by direction.
+            int planned = plan.AddLadder(step, out bool leavesStartOrbit);
             AddSegment(summary, ref outbound, ref baseSum, LadderLabel(e, step.Forward), LadderDv(e, step.Forward),
-                e.Kind, e.IsApproximate, aerobraked: false);
+                e.Kind, e.IsApproximate, aerobraked: false, step: planned, leavesStartOrbit: leavesStartOrbit);
             ladderReturn += LadderDv(e, !step.Forward);
+            if (leavesStartOrbit)
+                summary.ReturnRaiseDv += LadderDv(e, !step.Forward);
         }
 
         summary.OutboundDv = outbound;
@@ -215,15 +251,126 @@ internal static class RouteAccumulator
             {
                 TransferLegs back = flights.Count == 1 ? flights[0].Legs : DirectFlight(path, ladderFor).Legs;
                 flightReturn = back.ArriveBurn + (returnAero ? 0.0 : back.DepartBurn);
+                plan.AddReturnFlight(back, returnAero);
             }
             summary.ReturnDv = ladderReturn + flightReturn;
         }
+        summary.Steps = plan.Build(options.ShowReturnTrip, out int returnStart);
+        summary.ReturnStart = returnStart;
 
         return summary;
     }
 
     // One transfer of a route, with its arrival burn zeroed when the air does the braking.
     private readonly record struct Flight(TransferLegs Legs, bool Aerobraked);
+
+    // Writes the steps of the Mission Planner beside the segments of the route. The way back holds the
+    // ladder steps in reverse, with the flight home between them.
+    private sealed class StepPlan
+    {
+        private readonly List<RouteStop> _out = new();
+        private readonly List<RouteStop> _backFromTarget = new();
+        private readonly List<RouteStop> _backAtOrigin = new();
+        private readonly StateNode _origin;
+        private readonly bool _endsInEllipse;
+        private readonly bool _flies;
+        private bool _flown;
+        private bool _lowered;
+        private bool _valid;
+
+        public StepPlan(RoutePath path, List<Flight>? flights, Func<string, BodyLadder?> ladderFor)
+        {
+            _origin = path.Origin;
+            _flies = flights != null;
+            _endsInEllipse = flights != null && EndsInEllipse(path);
+            _valid = Plannable(path.Origin, ladderFor) && Plannable(path.Target, ladderFor)
+                && (_flies || path.Origin.Body.Id == path.Target.Body.Id);
+            if (flights != null)
+            {
+                foreach (Flight flight in flights)
+                    _valid &= !flight.Legs.IsApproximate;
+            }
+        }
+
+        private static bool Plannable(StateNode node, Func<string, BodyLadder?> ladderFor)
+        {
+            return ladderFor(node.Body.Id) is { CanHoldOrbit: true, IsHubOnly: false }
+                && node.Kind != StateKind.Hub && !node.IsOpenCruise;
+        }
+
+        // The step of a ladder edge, -1 for a change of orbit.
+        public int AddLadder(in RouteStep step, out bool leavesStartOrbit)
+        {
+            Edge e = step.Edge;
+            leavesStartOrbit = false;
+            if (e.Kind == SegmentKind.Ascent)
+            {
+                RouteStop surface = Surface(e, step.Forward);
+                // The reserve for a landing in air counts from the low orbit, so it does not hold the
+                // way down there.
+                _valid &= !(_lowered && surface.TypedDv != null);
+                _out.Add(surface);
+                (_flown || !_flies ? _backFromTarget : _backAtOrigin).Insert(0, Surface(e, !step.Forward));
+                return _out.Count - 1;
+            }
+            if (e.Kind == SegmentKind.Raise && !step.Forward && !_flown)
+                leavesStartOrbit = _lowered = true;
+            else
+                _valid = false;
+            return -1;
+        }
+
+        // A landing in usable air is typed in with the map's reserve, because the planner counts it as
+        // free, and at a body with only a trace of air it is planned without the aerobrake, although
+        // the planner would offer one there.
+        private static RouteStop Surface(Edge e, bool landing)
+        {
+            double dv = LadderDv(e, landing);
+            if (!landing)
+                return new RouteStop(VehicleMissionStepKind.Launch, e.From.Body, dv);
+            bool air = OrbitalStates.HasUsableAtmosphere(e.From.Body);
+            return new RouteStop(VehicleMissionStepKind.Land, e.From.Body, dv, air, air ? dv : null);
+        }
+
+        public (int Transfer, int Arrival) AddFlight(in Flight flight)
+        {
+            _flown = true;
+            TransferLegs legs = flight.Legs;
+            _out.Add(new RouteStop(VehicleMissionStepKind.Transfer, legs.ArriveBody, legs.DepartBurn));
+            if (_endsInEllipse)
+            {
+                _out.Add(new RouteStop(VehicleMissionStepKind.Flyby, legs.ArriveBody, 0.0));
+                return (_out.Count - 2, -1);
+            }
+            _out.Add(new RouteStop(VehicleMissionStepKind.Capture, legs.ArriveBody, flight.Aerobraked ? 0.0 : legs.ArriveBurn, flight.Aerobraked));
+            return (_out.Count - 2, _out.Count - 1);
+        }
+
+        public void AddReturnFlight(in TransferLegs outbound, bool aerobrake)
+        {
+            // The planner flies on from the flyby, while the map leaves from the ellipse it was
+            // captured into.
+            _valid &= !_endsInEllipse;
+            double? altitude = _origin.Kind is StateKind.YouAreHere or StateKind.Stationary && !aerobrake
+                ? _origin.RadiusFromBody - _origin.Body.MeanRadius
+                : null;
+            _backFromTarget.Add(new RouteStop(VehicleMissionStepKind.Transfer, outbound.DepartBody, outbound.ArriveBurn));
+            _backFromTarget.Add(new RouteStop(VehicleMissionStepKind.Capture, outbound.DepartBody, aerobrake ? 0.0 : outbound.DepartBurn, aerobrake, null, altitude));
+        }
+
+        public IReadOnlyList<RouteStop>? Build(bool returnTrip, out int returnStart)
+        {
+            returnStart = _out.Count;
+            if (!_valid || _out.Count == 0)
+                return null;
+            if (returnTrip)
+            {
+                _out.AddRange(_backFromTarget);
+                _out.AddRange(_backAtOrigin);
+            }
+            return _out;
+        }
+    }
 
     // The first and the last step between two bodies, (-1, -1) for a route that stays at one body.
     // A route that starts at a hub without a vessel, or on an open orbit around one, has no orbit to
@@ -311,13 +458,14 @@ internal static class RouteAccumulator
         return ladderFor(bodyId) ?? throw new InvalidOperationException($"Route body '{bodyId}' is not in the graph.");
     }
 
-    private static void AddFlight(RouteSummary summary, in Flight flight, ref double outbound, ref double baseSum)
+    private static void AddFlight(RouteSummary summary, in Flight flight, ref double outbound, ref double baseSum,
+        int transferStep = -1, int arrivalStep = -1)
     {
         TransferLegs legs = flight.Legs;
         AddSegment(summary, ref outbound, ref baseSum, DepartLabel(legs), legs.DepartBurn, SegmentKind.Transfer,
-            legs.IsApproximate, aerobraked: false, legs.TransferTimeSeconds);
+            legs.IsApproximate, aerobraked: false, legs.TransferTimeSeconds, transferStep);
         AddSegment(summary, ref outbound, ref baseSum, ArriveLabel(legs), legs.ArriveBurn, SegmentKind.Transfer,
-            legs.IsApproximate, flight.Aerobraked);
+            legs.IsApproximate, flight.Aerobraked, step: arrivalStep);
     }
 
     // The cost of a ladder edge in one direction. Ascent runs LowOrbit -> Surface: forward it lands,
@@ -425,7 +573,8 @@ internal static class RouteAccumulator
 
     private static void AddSegment(
         RouteSummary summary, ref double outbound, ref double baseSum,
-        string label, double baseDv, SegmentKind kind, bool approx, bool aerobraked, double coastSeconds = 0.0)
+        string label, double baseDv, SegmentKind kind, bool approx, bool aerobraked, double coastSeconds = 0.0,
+        int step = -1, bool leavesStartOrbit = false)
     {
         double finalDv = aerobraked ? 0.0 : baseDv;
         outbound += finalDv;
@@ -437,7 +586,9 @@ internal static class RouteAccumulator
             Kind = kind,
             IsApproximate = approx,
             Aerobraked = aerobraked,
-            CoastSeconds = coastSeconds
+            CoastSeconds = coastSeconds,
+            Step = step,
+            LeavesStartOrbit = leavesStartOrbit
         });
     }
 

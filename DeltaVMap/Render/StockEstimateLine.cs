@@ -22,20 +22,23 @@ internal static class StockEstimateLine
     private const string Tooltip =
         "The delta-v the stock Mission Planner needs for this route with this craft: its margin from the game "
         + "settings, the launch and landing losses for the craft's thrust and size, and the stages in the order "
-        + "they fire. It plans the route as a new mission from where the route starts, with the planner's own "
-        + "parking orbits and arrivals, so it can differ from the map's figure.";
+        + "they fire. It follows the steps of the route from where it starts, aerobrakes included, so it differs "
+        + "from the total above by the margin and the plane change. A landing in air counts the map's reserve.";
     private const string ShortTooltip =
         "The part of the Mission Planner estimate that the craft's stages cannot give.";
 
     // The lines the last Draw showed, so the window can size the footer before it draws it.
     internal static int LineCount { get; private set; }
 
+    private static StockEstimateFigure? _figure;
     private static long _neededKey = long.MinValue;
     private static long _shortKey = long.MinValue;
     private static string _neededText = "";
     private static string _shortText = "";
 
-    internal static void Draw(RouteSummary summary, RouteOptions options, InterstellarSection? leg)
+    // Reads the estimate for this frame. The breakdown uses its steps, so it runs before the text of
+    // the route is built.
+    internal static StockEstimateFigure? Update(RouteSummary summary, RouteOptions options, InterstellarSection? leg)
     {
         StockEstimateFigure? figure = null;
         try
@@ -48,7 +51,13 @@ internal static class StockEstimateLine
             LogHelper.WarnOnce("stock-estimate-line", ex, static e => $"[DvMap] Mission Planner estimate line failed: {e}");
         }
 
-        if (figure is not { } value)
+        _figure = figure;
+        return figure;
+    }
+
+    internal static void Draw()
+    {
+        if (_figure is not { } value)
         {
             LineCount = 0;
             return;
@@ -123,11 +132,12 @@ internal static class StockEstimateLine
             : double.NaN;
         // The delta-v of an interstellar route stays one way on the map, so its estimate does too.
         return new EstimateRoute(origin.Body, start, origin.RadiusFromBody, summary.Target.Body, arrival,
-            options.ShowReturnTrip && !interstellar, cruiseC);
+            options.ShowReturnTrip && !interstellar, cruiseC, summary.Steps);
     }
 
     internal static void Reset()
     {
+        _figure = null;
         LineCount = 0;
         _neededKey = long.MinValue;
         _shortKey = long.MinValue;

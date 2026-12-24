@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.Runtime.InteropServices;
 using DeltaVMap.Core;
 using DeltaVMap.Dv;
+using DeltaVMap.Route;
 using KSA;
 
 namespace DeltaVMap.Mission;
@@ -14,7 +15,8 @@ namespace DeltaVMap.Mission;
 internal enum EstimateStart : byte { Surface, Orbit, Vessel }
 
 // The selected route in the terms of a stock mission plan. OriginRadius is the orbit radius of an
-// Orbit start. CruiseSpeedC is read only for a route between two star systems.
+// Orbit start. CruiseSpeedC is read only for a route between two star systems. Steps are the steps
+// of the route itself (RouteSummary.Steps); without them the plan is the quick plan of the planner.
 internal readonly record struct EstimateRoute(
     Astronomical Origin,
     EstimateStart Start,
@@ -22,7 +24,8 @@ internal readonly record struct EstimateRoute(
     Astronomical Target,
     RouteArrival Arrival,
     bool ReturnTrip,
-    double CruiseSpeedC);
+    double CruiseSpeedC,
+    IReadOnlyList<RouteStop>? Steps = null);
 
 // The stock Mission Planner's delta-v for a route with the craft's own stages
 // (VehicleMissionDeltaV.Compute). The inputs are built as VehicleMissionPlannerWindow.UpdateDeltaV
@@ -121,7 +124,7 @@ internal static class StockEstimate
             if (BuildPlan(in route, vehicle) is { } plan && Compute(tree, plan, (IParentBody)route.Origin, _result)
                 && double.IsFinite(_result.Needed) && double.IsFinite(_result.Short))
             {
-                _figure = new StockEstimateFigure(_result.Needed, _result.Short);
+                _figure = FigureOf(route.Steps, plan, _result);
             }
             return _figure;
         }
@@ -189,7 +192,60 @@ internal static class StockEstimate
                 plan.Start = VehicleMissionStarts.ToStart(in fix, snapshot.Situation);
                 break;
         }
+        if (route.Steps != null)
+            WriteSteps(plan, from, route.Steps);
         return plan;
+    }
+
+    // The steps the route flies, with the aerobrakes the player chose. A vessel that arrives on an
+    // open orbit is captured first, as in the planner's quick plan.
+    private static void WriteSteps(VehicleMissionPlan plan, IParentBody from, IReadOnlyList<RouteStop> stops)
+    {
+        plan.Steps.Clear();
+        if (CapturesFirst(plan))
+            plan.Steps.Add(new VehicleMissionStep(VehicleMissionStepKind.Capture, from.Id));
+        foreach (RouteStop stop in stops)
+        {
+            plan.Steps.Add(new VehicleMissionStep(stop.Kind, stop.Body.Id, stop.Aerobrake)
+            {
+                Altitude = stop.Altitude,
+                DeltaV = stop.TypedDv,
+            });
+        }
+        plan.Edited = true;
+    }
+
+    private static bool CapturesFirst(VehicleMissionPlan plan)
+    {
+        return plan.Start is { Situation: VehicleMissionStartSituation.Arriving };
+    }
+
+    // The walk's result step by step, in the order of stops. A step without a finite figure drops
+    // the whole list, so the route never mixes in a broken number.
+    private static StockEstimateFigure FigureOf(IReadOnlyList<RouteStop>? stops, VehicleMissionPlan plan, VehicleMissionDeltaVResult result)
+    {
+        var total = new StockEstimateFigure(result.Needed, result.Short);
+        int offset = CapturesFirst(plan) ? 1 : 0;
+        if (stops == null || result.Steps.Count != stops.Count + offset)
+            return total;
+
+        var steps = new StepFigure[stops.Count];
+        var stages = new List<int>(4);
+        for (int i = 0; i < steps.Length; i++)
+        {
+            VehicleMissionStepNeed need = result.Steps[i + offset];
+            if (!double.IsFinite(need.DeltaV))
+                return total;
+            stages.Clear();
+            foreach (VehicleMissionStageSpan span in result.Spans)
+            {
+                if (span.Step == i + offset && span.To > span.From && !stages.Contains(_stages[span.Stage].Number))
+                    stages.Add(_stages[span.Stage].Number);
+            }
+            bool noEngines = need.Status == VehicleMissionDeltaVStatus.NoEngines;
+            steps[i] = new StepFigure(noEngines ? double.NaN : need.DeltaV, StockEstimateMath.StageText(stages));
+        }
+        return total with { Steps = steps, StartCaptureDv = offset > 0 ? result.Steps[0].DeltaV : 0.0 };
     }
 
     // Stock's delta-v walk of plan for tree, with the inputs the planner window builds. plan gets
