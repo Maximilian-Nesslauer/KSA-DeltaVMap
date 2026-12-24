@@ -62,11 +62,8 @@ internal sealed class BodyLadder
     public required IReadOnlyList<LadderRung> Rungs { get; init; }
 }
 
-// Surface-to-low-orbit ascent cost. Vacuum is the ideal two-impulse cost;
-// Effective additionally applies the empirical atmospheric loss factor when the
-// body has an atmosphere, and equals Vacuum when it does not. Effective is
-// approximate exactly when an atmosphere is involved, because the loss factor is
-// empirical.
+// Surface-to-low-orbit ascent cost. Vacuum is the ideal two-impulse cost, Effective adds the losses
+// of the ReferenceCraft. It is marked approximate where drag takes part.
 internal readonly struct AscentDv
 {
     public readonly double Vacuum;
@@ -337,43 +334,31 @@ internal static class OrbitalStates
         };
     }
 
-    // Surface-to-low-orbit ascent dV for a body, composing the vacuum two-impulse
-    // cost with the atmospheric loss factor. Meaningful only for bodies with a
-    // solid surface and a stable low orbit; callers gate on BodyLadder.HasSurface
-    // and CanHoldOrbit.
+    // Surface-to-low-orbit dV with the losses of the ReferenceCraft, or the vacuum two-impulse cost
+    // without any losses when stock gives no figure. Meaningful only for bodies with a solid surface
+    // and a stable low orbit; callers gate on BodyLadder.HasSurface and CanHoldOrbit.
     public static AscentDv ComputeAscent(BodyLadder ladder)
     {
-        double rSurface = ladder.MeanRadius;
-        double vacuum = DeltaVCalculator.AscentVacuum(ladder.Mu, rSurface, ladder.LowOrbitRadius);
-
-        PhysicalAtmosphere? atmosphere = Atmosphere(ladder.Body.GetPhysicalAtmosphere());
-        if (atmosphere == null)
-            return new AscentDv(vacuum, vacuum, hasAtmosphere: false);
-
-        double surfaceDensity = SurfaceDensity(atmosphere);
-        double surfaceGravity = DeltaVCalculator.SurfaceGravity(ladder.Mu, rSurface);
-        double factor = DeltaVCalculator.AtmosphericAscentFactor(surfaceDensity, surfaceGravity, atmosphere.Height, rSurface);
-        return new AscentDv(vacuum, vacuum * factor, hasAtmosphere: true);
+        double vacuum = DeltaVCalculator.AscentVacuum(ladder.Mu, ladder.MeanRadius, ladder.LowOrbitRadius);
+        return new AscentDv(vacuum, ReferenceCraft.SurfaceCost(ladder, landing: false) ?? vacuum, HasAtmosphere(ladder.Body));
     }
 
-    // Landing (low orbit -> surface) dV. On an airless body it equals the vacuum ascent:
-    // there is no atmosphere to brake you, so a propulsive descent costs what a propulsive
-    // ascent does. On a body with a usable atmosphere drag sheds most of the orbital
-    // energy, so the propulsive cost is only a deorbit burn plus a terminal landing burn -
-    // a fraction of the vacuum ascent that shrinks as the atmosphere thickens. The fraction
-    // is an empirical heuristic in the same spirit as the atmospheric ascent factor (a thin
-    // atmosphere like Mars leaves a fast terminal descent, a thick one like Venus brakes
-    // almost to a stop); tune it against in-game figures, mark the result approximate.
+    // Landing (low orbit -> surface) dV. Without usable air it is stock's powered landing.
+    //
+    // In usable air the map keeps its own reserve, a deorbit burn plus a terminal landing burn that
+    // shrinks as the air thickens, because stock knows only the two extremes: a full powered descent,
+    // or nothing at all with the aerobrake ticked. Stock also offers that free landing at any body
+    // with a trace of air (Io, Triton, Pluto), where nothing slows a craft down, so those count as
+    // airless here.
     public static double ComputeDescent(BodyLadder ladder)
     {
         double vacuumAscent = DeltaVCalculator.AscentVacuum(ladder.Mu, ladder.MeanRadius, ladder.LowOrbitRadius);
 
-        PhysicalAtmosphere? atmosphere = Atmosphere(ladder.Body.GetPhysicalAtmosphere());
-        double surfaceDensity = atmosphere != null ? SurfaceDensity(atmosphere) : 0.0;
-        if (surfaceDensity <= DeltaVCalculator.UsableAtmosphereDensity)
-            return vacuumAscent;
+        PhysicalAtmosphere? atmosphere = ladder.Body.GetPhysicalAtmosphere();
+        if (!IsUsable(atmosphere))
+            return ReferenceCraft.SurfaceCost(ladder, landing: true) ?? vacuumAscent;
 
-        double densityRatio = surfaceDensity / DeltaVCalculator.StandardSeaLevelDensity;
+        double densityRatio = SurfaceDensity(atmosphere!) / DeltaVCalculator.StandardSeaLevelDensity;
         return vacuumAscent * DeltaVCalculator.AtmosphericLandingFraction(densityRatio);
     }
 }

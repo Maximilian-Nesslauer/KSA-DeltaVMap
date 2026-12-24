@@ -19,14 +19,9 @@ internal static class DeltaVCalculator
     // Half a degree in radians, below which a plane change is not worth drawing.
     public const double MinPlaneChangeRad = 0.00873;
 
-    // Physical SI reference units (ISA standard atmosphere), NOT data about any body in
-    // the loaded system: standard sea-level air density (kg/m^3) and standard surface
-    // gravity (m/s^2). The atmospheric ascent/descent heuristics read each body's own
-    // density and gravity from the celestial system and normalize them against these
-    // absolute references (drag and gravity loss scale with the absolute value, so a body
-    // at 1.225 kg/m^3 behaves the same in any system, custom or stock).
+    // Standard sea-level air density (ISA, kg/m^3), not data about any body in the loaded system. The
+    // landing model normalizes each body's own surface density against it.
     public const double StandardSeaLevelDensity = 1.225;
-    public const double StandardSurfaceGravity = 9.81;
 
     // Surface air density (kg/m^3) above which an atmosphere counts as "usable": thick
     // enough to fly a jet in and to aerobrake against. The jet halo, the aerobrake marker,
@@ -63,27 +58,6 @@ internal static class DeltaVCalculator
         double dv1 = VisVivaSpeed(mu, rSurface, aTransfer);
         double dv2 = CircularSpeed(mu, rLowOrbit) - VisVivaSpeed(mu, rLowOrbit, aTransfer);
         return dv1 + dv2;
-    }
-
-    // Empirical loss factor applied to the vacuum ascent when the body has an
-    // atmosphere, driven by atmospheric density and surface gravity. The result is
-    // inherently approximate and clamped to a sane range.
-    public static double AtmosphericAscentFactor(double surfaceDensity, double surfaceGravity, double atmosphereHeight, double rSurface)
-    {
-        double densityRatio = surfaceDensity / StandardSeaLevelDensity;
-        double gravityRatio = surfaceGravity / StandardSurfaceGravity;
-        double atmoDepth = atmosphereHeight / rSurface;
-        double factor = 1.0
-            + 0.12 * Math.Sqrt(densityRatio) * (1.0 + 2.0 * atmoDepth)
-            + 0.05 * Math.Sqrt(gravityRatio);
-        return Math.Clamp(factor, 1.0, 2.0);
-    }
-
-    // Surface gravity g = mu / r^2, used to derive the gravity ratio in the
-    // atmospheric ascent factor.
-    public static double SurfaceGravity(double mu, double rSurface)
-    {
-        return mu / (rSurface * rSurface);
     }
 
     // Fraction of the vacuum ascent a propulsive landing costs on a body with a usable

@@ -564,9 +564,7 @@ internal sealed class VisualTree
             {
                 AscentDv ascent = OrbitalStates.ComputeAscent(ladder);
                 double descent = OrbitalStates.ComputeDescent(ladder);
-                // Atmospheric ascent is empirical, so flag the edge approximate: the badge
-                // and the route breakdown both read this one flag and show the "~" mark.
-                // Descent is the cheaper landing cost used when the route lands here.
+                // Descent is the landing cost, used when the route lands here.
                 ConnectLadder(nodes.LowOrbit, nodes.Surface, SegmentKind.Ascent, ascent.Effective, ascent.IsApproximate, descent);
             }
 

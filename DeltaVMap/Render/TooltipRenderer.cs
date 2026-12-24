@@ -181,6 +181,8 @@ internal sealed class TooltipRenderer
             AddDisabled("Plane change available: " + Format.Dv(layout.PlaneChangeDv * dvScale));
 
         AddDisabled("Formula: " + Formula(game.Kind, game.IsApproximate));
+        if (game.Kind == SegmentKind.Ascent)
+            AddDisabled(ReferenceCraft.Assumption);
     }
 
     // The interstellar connector to another star system: the distance between the two roots,
@@ -258,7 +260,9 @@ internal sealed class TooltipRenderer
     {
         return kind switch
         {
-            SegmentKind.Ascent => "two-burn Hohmann ascent (with atmospheric loss); drag-braked descent",
+            SegmentKind.Ascent => approximate
+                ? "the game's launch cost; landing reserve of the map where the air brakes"
+                : "the game's launch and landing cost",
             SegmentKind.Raise => "Hohmann between circular orbits",
             SegmentKind.Land => "kill near-surface circular speed",
             SegmentKind.Capture => "circularize from the SOI-edge ellipse",

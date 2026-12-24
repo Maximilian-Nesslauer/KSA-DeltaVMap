@@ -181,8 +181,7 @@ internal static class RouteAccumulator
 
             // A within-SOI ladder edge carries its own exact, direction-symmetric dV,
             // except an Ascent edge: landing is cheaper than ascending on a body with an
-            // atmosphere, so pick by direction. IsApproximate is set at build for an
-            // atmospheric body (empirical ascent loss / landing model).
+            // atmosphere, so pick by direction.
             AddSegment(summary, ref outbound, ref baseSum, LadderLabel(e, step.Forward), LadderDv(e, step.Forward),
                 e.Kind, e.IsApproximate, aerobraked: false);
             ladderReturn += LadderDv(e, !step.Forward);
