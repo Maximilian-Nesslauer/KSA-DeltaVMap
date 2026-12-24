@@ -11,7 +11,8 @@ namespace DeltaVMap.HarnessTests;
 // The breakdown of a route and the Mission Planner line under it come from one walk of the planner:
 // the burns shown, with the margin from the game settings, add up to the line, in both directions and
 // with every aerobrake the player ticked. A trip that the quick plan of the planner also makes gives
-// the quick plan's figure, and without a craft the breakdown shows the map's own figures.
+// the quick plan's figure, and without a craft the breakdown shows the map's own figures. A vessel
+// that launched or landed after the route was built never gets the steps of its old state.
 public sealed class RoutePlanTest : IHarnessTest
 {
     private const string Tag = "[dvmap-route-plan]";
@@ -44,6 +45,7 @@ public sealed class RoutePlanTest : IHarnessTest
 
             var oneWay = new RouteOptions();
             var back = new RouteOptions { ShowReturnTrip = true };
+            var brakedOut = new RouteOptions { Aerobraking = true };
             var braked = new RouteOptions { ShowReturnTrip = true, Aerobraking = true, AerobrakingReturn = true };
 
             ok &= CheckRoute(graph, earth, "Earth", StateKind.Surface, "Luna", StateKind.Surface, oneWay, quickPlan: true);
@@ -57,10 +59,27 @@ public sealed class RoutePlanTest : IHarnessTest
             ok &= CheckRoute(graph, earth, "Earth", StateKind.Surface, "Earth", StateKind.LowOrbit, oneWay, quickPlan: true);
             ok &= CheckRoute(graph, earth, "Earth", StateKind.YouAreHere, "Luna", StateKind.LowOrbit, back);
 
+            ok &= CheckRoute(graph, earth, "Earth", StateKind.LowOrbit, "Phobos", StateKind.Intercept, brakedOut);
+
+            RouteSummary flyby = Route(graph, earth, "Earth", StateKind.LowOrbit, "Phobos", StateKind.Intercept, brakedOut)!;
+            ok &= Check("an aerobrake on the way to a flyby is a capture",
+                flyby.Steps is { Count: 4 } s && s[1] is { Kind: VehicleMissionStepKind.Capture, Aerobrake: true } && s[1].Body.Id == "Mars"
+                && s[3].Kind == VehicleMissionStepKind.Flyby && s[3].Body.Id == "Phobos");
+
+            var far = new ClassifiedState(StateKind.SoiEdge, earth.Ladder.SoiRadius!.Value);
+            RouteSummary fromFar = Route(graph, earth, "Earth", StateKind.YouAreHere, "Mars", StateKind.Surface, oneWay, far)!;
+            ok &= Check("a landing in air after a flight from a far orbit has steps", fromFar.Steps is { Count: 3 });
+            ok &= CheckStateChange(graph, earth, Program.ControlledVehicle);
+
             // Neither a landing from a high orbit into air nor an orbit the planner does not know is
             // followed step by step.
             RouteSummary down = Route(graph, earth, "Earth", StateKind.YouAreHere, "Earth", StateKind.Surface, oneWay)!;
             ok &= Check("a landing in air from the vessel's orbit keeps the map's figures", down.Steps == null && down.Segments.Count == 2);
+            StockEstimateFigure? noFigure = null;
+            var downRows = new List<RouteRow>();
+            RouteRows.Build(down, in noFigure, downRows);
+            ok &= Check("a landing in air names the map's reserve without planner steps",
+                downRows[^1].Tooltip.Contains("reserve", StringComparison.Ordinal) && !downRows[^1].Tooltip.Contains("Assumes", StringComparison.Ordinal));
             RouteSummary stationary = Route(graph, earth, "Earth", StateKind.LowOrbit, "Earth", StateKind.Stationary, oneWay)!;
             ok &= Check("a stationary orbit keeps the map's figures", stationary.Steps == null);
         }
@@ -81,17 +100,60 @@ public sealed class RoutePlanTest : IHarnessTest
     }
 
     private static RouteSummary? Route(SystemGraph graph, PhysicalNode earth, string fromId, StateKind fromKind,
-        string toId, StateKind toKind, RouteOptions options)
+        string toId, StateKind toKind, RouteOptions options, ClassifiedState? state = null)
     {
         PhysicalNode root = graph.Find(fromId)!;
         ClassifiedState? vessel = ReferenceEquals(root, earth)
-            ? new ClassifiedState(StateKind.YouAreHere, earth.Body.MeanRadius + VesselAltitude)
+            ? state ?? new ClassifiedState(StateKind.YouAreHere, earth.Body.MeanRadius + VesselAltitude)
             : null;
         VisualTree tree = VisualTree.Build(graph, new DvCache(), root, vessel, new BuildOptions(fullLadder: true, showMinorBodies: true, showComets: true));
         StateNode? origin = fromKind == StateKind.YouAreHere ? tree.YouAreHere : tree.FindBodyNode(fromId, fromKind);
         return origin != null && tree.FindBodyNode(toId, toKind) is { } target && RouteFinder.FindPath(origin, target) is { } path
             ? RouteAccumulator.Accumulate(path, graph, options, RouteContext.None)
             : null;
+    }
+
+    private static bool CheckStateChange(SystemGraph graph, PhysicalNode earth, Vehicle vehicle)
+    {
+        // The route was built on the pad and the vessel is in orbit now.
+        RouteSummary pad = Route(graph, earth, "Earth", StateKind.Surface, "Luna", StateKind.LowOrbit, new RouteOptions())!;
+        var stale = new EstimateRoute(pad.Origin.Body, EstimateStart.Vessel, 0.0, pad.Target.Body, RouteArrival.Orbit, false, double.NaN, pad.Steps);
+        StockEstimate.Reset();
+        StockEstimateFigure? launched = StockEstimate.Get(in stale);
+        var quick = stale with { Steps = null };
+        StockEstimate.Reset();
+        double expected = StockEstimate.Get(in quick)?.Needed ?? double.NaN;
+        bool ok = Check(FormattableString.Invariant($"the estimate drops the launch once the vessel is in orbit ({launched?.Needed:F1} vs {expected:F1} m/s)"),
+            launched is { Steps: null } figure && Near(figure.Needed, expected));
+
+        // The route was built in orbit and the start is the ground now.
+        RouteSummary orbit = Route(graph, earth, "Earth", StateKind.LowOrbit, "Luna", StateKind.LowOrbit, new RouteOptions())!;
+        var landed = new EstimateRoute(orbit.Origin.Body, EstimateStart.Surface, 0.0, orbit.Target.Body, RouteArrival.Orbit, false, double.NaN, orbit.Steps);
+        VehicleMissionPlan plan = StockEstimate.BuildPlan(in landed, vehicle)!;
+        plan.EnsureSteps(earth.Body);
+        ok &= Check("the estimate includes the launch once the vessel is on the ground", plan.Steps[0].Kind == VehicleMissionStepKind.Launch);
+
+        // The window builds the map again when the state it was built for is outdated.
+        ClassifiedState before = StateClassifier.Classify(vehicle, earth.Ladder);
+        var ground = new ClassifiedState(StateKind.Surface, earth.Ladder.MeanRadius);
+        vehicle.Teleport(VehicleSpawner.CircularCci(earth.Body, 2.0 * earth.Body.MeanRadius, Universe.GetElapsedTime()), null, null);
+        ClassifiedState raised = StateClassifier.Classify(vehicle, earth.Ladder);
+        var nudged = new ClassifiedState(raised.Kind, raised.Radius * 1.01);
+        var climbed = new ClassifiedState(raised.Kind, raised.Radius * 1.1);
+        ok &= Check("a launch, a landing and a burn to another orbit outdate the map",
+            ground.IsOutdated(in before, 0.05) && before.IsOutdated(in ground, 0.05) && before.IsOutdated(in raised, 0.05)
+            && raised.IsOutdated(in climbed, 0.05));
+        bool inOrbit = !StateClassifier.IsSuborbital(vehicle, earth.Ladder);
+        // Half the circular speed at this height falls back to the ground.
+        Orbit circular = vehicle.Orbit;
+        vehicle.Teleport(Orbit.CreateFromStateCci(earth.Body, Universe.GetElapsedTime(), circular.StateVectors.PositionCci,
+            circular.StateVectors.VelocityCci * 0.5, circular.OrbitLineColor), null, null);
+        ok &= Check("a vessel on its way up or down is suborbital, one in orbit is not",
+            inOrbit && StateClassifier.IsSuborbital(vehicle, earth.Ladder));
+        ok &= Check("the same orbit does not", !raised.IsOutdated(in raised, 0.05) && !raised.IsOutdated(in nudged, 0.05));
+        vehicle.Teleport(VehicleSpawner.CircularCci(earth.Body, earth.Body.MeanRadius + VesselAltitude, Universe.GetElapsedTime()), null, null);
+        PartTree.FlushDirtyDerived();
+        return ok;
     }
 
     private static bool CheckRoute(SystemGraph graph, PhysicalNode earth, string fromId, StateKind fromKind,

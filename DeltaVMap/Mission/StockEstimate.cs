@@ -124,7 +124,7 @@ internal static class StockEstimate
             if (BuildPlan(in route, vehicle) is { } plan && Compute(tree, plan, (IParentBody)route.Origin, _result)
                 && double.IsFinite(_result.Needed) && double.IsFinite(_result.Short))
             {
-                _figure = FigureOf(route.Steps, plan, _result);
+                _figure = FigureOf(plan.Edited ? route.Steps : null, plan, _result);
             }
             return _figure;
         }
@@ -192,9 +192,17 @@ internal static class StockEstimate
                 plan.Start = VehicleMissionStarts.ToStart(in fix, snapshot.Situation);
                 break;
         }
-        if (route.Steps != null)
+        if (route.Steps != null && StartsAsPlanned(plan, route.Steps))
             WriteSteps(plan, from, route.Steps);
         return plan;
+    }
+
+    // The steps belong to the state the vessel had when the route was built. A vessel that launched or
+    // landed since then gets the quick plan until the route is built again.
+    private static bool StartsAsPlanned(VehicleMissionPlan plan, IReadOnlyList<RouteStop> stops)
+    {
+        bool landed = plan.Start is not { } start || start.Situation == VehicleMissionStartSituation.Landed;
+        return landed == (stops[0].Kind == VehicleMissionStepKind.Launch);
     }
 
     // The steps the route flies, with the aerobrakes the player chose. A vessel that arrives on an

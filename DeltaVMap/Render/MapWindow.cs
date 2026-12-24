@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using Brutal.ImGuiApi;
 using Brutal.Numerics;
 using DeltaVMap.Core;
@@ -144,6 +145,14 @@ internal sealed class MapWindow : ImGuiWindow
     // The controlled vehicle the last build classified, so a switch to another vessel around the
     // same root rebuilds the "you are here" node and the route start too.
     private Vehicle? _builtForVehicle;
+
+    // The state the last build classified the vessel in, null when it was not at the root, and the
+    // time of the last look at it. A launch, a landing or a burn to another orbit rebuilds the map
+    // around the same root, so the route starts from where the vessel is.
+    private ClassifiedState? _builtState;
+    private long _stateCheckedAt;
+    private const double StateCheckSeconds = 1.0;
+    private const double StateRadiusTolerance = 0.05;
 
     // Detail toggle: full ladder on every body instead of core rungs on distant ones.
     private bool _fullLadder;
@@ -2192,8 +2201,43 @@ internal sealed class MapWindow : ImGuiWindow
         if (_built && _currentRootId != null && _currentRootId != _buildFailedRootId
             && !ReferenceEquals(_builtForVehicle, Program.ControlledVehicle))
             RebuildPreservingSelection(_currentRootId);
+        else if (_built && VesselStateChanged())
+            RebuildPreservingSelection(_currentRootId!);
 
         return _built;
+    }
+
+    private bool VesselStateChanged()
+    {
+        if (_currentRootId == null || _currentRootId == _buildFailedRootId || _graph?.Find(_currentRootId) is not { } root
+            || Stopwatch.GetElapsedTime(_stateCheckedAt).TotalSeconds < StateCheckSeconds)
+            return false;
+        _stateCheckedAt = Stopwatch.GetTimestamp();
+        // A vessel that left for another body keeps the map as it is (_reevaluateRoot), and so does
+        // one on its way up or down, until it is in orbit or on the ground.
+        if (ClassifyAt(root) is not { } now
+            || (!root.IsHubOnly && StateClassifier.IsSuborbital(Program.ControlledVehicle!, root.Ladder)))
+            return false;
+        return _builtState is not { } built || built.IsOutdated(in now, StateRadiusTolerance);
+    }
+
+    // The state of the controlled vessel on the ladder of root, null when it is not at that body.
+    private static ClassifiedState? ClassifyAt(PhysicalNode root)
+    {
+        Vehicle? vehicle = Program.ControlledVehicle;
+        if (vehicle == null || TryGetEgoParentId() != root.Id)
+            return null;
+        try
+        {
+            return root.IsHubOnly
+                ? StateClassifier.ClassifyCruise(vehicle)
+                : StateClassifier.Classify(vehicle, root.Ladder);
+        }
+        catch (Exception ex)
+        {
+            LogHelper.WarnOnce("classify-" + root.Id, $"[DvMap] Could not classify vehicle state at '{root.Id}': {ex.Message}");
+            return null;
+        }
     }
 
     // The ego root. Following the vessel, it is the controlled vehicle's current SOI body in
@@ -2366,22 +2410,9 @@ internal sealed class MapWindow : ImGuiWindow
             _clockSideOverride = null;
         }
 
-        ClassifiedState? egoState = null;
-        Vehicle? vehicle = Program.ControlledVehicle;
-        _builtForVehicle = vehicle;
-        if (vehicle != null && TryGetEgoParentId() == node.Id)
-        {
-            try
-            {
-                egoState = node.IsHubOnly
-                    ? StateClassifier.ClassifyCruise(vehicle)
-                    : StateClassifier.Classify(vehicle, node.Ladder);
-            }
-            catch (Exception ex)
-            {
-                LogHelper.WarnOnce("classify-" + node.Id, $"[DvMap] Could not classify vehicle state at '{node.Id}': {ex.Message}");
-            }
-        }
+        _builtForVehicle = Program.ControlledVehicle;
+        ClassifiedState? egoState = ClassifyAt(node);
+        _builtState = egoState;
 
         // Clear the oversized flag up front so only the oversized branch below can raise it; if
         // the build instead throws, the catch leaves it clear and the canvas does not wrongly

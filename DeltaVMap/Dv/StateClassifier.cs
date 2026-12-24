@@ -20,6 +20,16 @@ internal readonly struct ClassifiedState
         Radius = radius;
         IsOpenCruise = isOpenCruise;
     }
+
+    // Whether a map built for this state is out of date for the state now: the vessel launched,
+    // landed or reached another rung, or its own orbit changed by more than radiusTolerance. The
+    // radius of an open cruise prices nothing.
+    public bool IsOutdated(in ClassifiedState now, double radiusTolerance)
+    {
+        if (Kind != now.Kind || IsOpenCruise != now.IsOpenCruise)
+            return true;
+        return Kind == StateKind.YouAreHere && !IsOpenCruise && Math.Abs(now.Radius - Radius) > radiusTolerance * Radius;
+    }
 }
 
 // Classify the controlled vehicle's current state on its parent body's ladder, so
@@ -78,6 +88,13 @@ internal static class StateClassifier
 
         // Between rungs: the "medium orbit" case, placed at its actual SMA.
         return new ClassifiedState(StateKind.YouAreHere, semiMajorAxis);
+    }
+
+    // Whether the vehicle is between the ground and an orbit: climbing, falling, or hopping without
+    // contact. Its path meets the surface, so Classify would read an orbit inside the body from it.
+    public static bool IsSuborbital(Vehicle vehicle, BodyLadder ladder)
+    {
+        return vehicle.HasMeaningfulOrbit && vehicle.Orbit.Periapsis < ladder.MeanRadius;
     }
 
     // Classify a vehicle that orbits a star or barycenter directly. Such a hub has no rungs to
