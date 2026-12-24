@@ -20,7 +20,8 @@ internal sealed class RouteOptions
 
     // Aerobrake the capture at the last atmospheric body the route enters from outside,
     // zeroing that capture burn. Outbound only. Has no effect unless the route actually
-    // captures into a body with a usable atmosphere.
+    // captures into a body with a usable atmosphere, or when a stop at a planet on the way to
+    // its moon costs more than the direct flight.
     public bool Aerobraking;
 
     // Aerobrake the capture on the way back, at the origin body (where the return trip

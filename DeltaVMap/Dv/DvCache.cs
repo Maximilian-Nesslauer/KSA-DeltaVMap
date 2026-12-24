@@ -80,42 +80,6 @@ internal sealed class DvCache
             throw new ArgumentException(
                 $"Transfer requires two bodies sharing one hub, got '{from.Id}' (parent '{fromOrbit.Parent?.Id}') and '{to.Id}' (parent '{toOrbit.Parent?.Id}').");
 
-        // The vessel's transfer ellipse feels the hub's point mass, but a body on an orbit with
-        // its own central mass (Orbit.Mu differs from Parent.Mu, as for the stars of a multiple
-        // system) moves at the speed that central mass gives it.
-        double muHub = fromOrbit.Parent.Mu;
-        double r1 = OrbitalStates.TransferRadius(fromOrbit);
-        double r2 = OrbitalStates.TransferRadius(toOrbit);
-
-        // An open endpoint (a comet) is matched at its true perihelion speed; a bound pair
-        // keeps the exact circular Hohmann, so stock planet-to-planet numbers are unchanged.
-        // The open-orbit rule is at OrbitalStates.TransferRadius. A parabolic orbit has no
-        // usable semi-major axis, but its periapsis speed from its eccentricity is still valid.
-        bool fromOpen = !fromOrbit.IsBound();
-        bool toOpen = !toOrbit.IsBound();
-        bool ownCentralMass = OrbitalStates.HasOwnCentralMass(fromOrbit, muHub) || OrbitalStates.HasOwnCentralMass(toOrbit, muHub);
-        double departDv;
-        double arriveDv;
-        if (fromOpen || toOpen)
-        {
-            DeltaVCalculator.ConicTransfer(muHub, r1, fromOpen, fromOrbit.Eccentricity, r2, toOpen, toOrbit.Eccentricity, out departDv, out arriveDv);
-        }
-        else if (ownCentralMass)
-        {
-            double v1 = DeltaVCalculator.CircularSpeed(fromOrbit.Mu, r1);
-            double v2 = DeltaVCalculator.CircularSpeed(toOrbit.Mu, r2);
-            DeltaVCalculator.TransferBetweenSpeeds(muHub, r1, v1, r2, v2, out departDv, out arriveDv);
-        }
-        else
-        {
-            DeltaVCalculator.Hohmann(muHub, r1, r2, out departDv, out arriveDv);
-        }
-
-        double transferTime = DeltaVCalculator.TransferTimeSeconds(muHub, r1, r2);
-        // A pair with its own central mass is a multiple-star pair: eccentric, mutually bound
-        // orbits that a two-impulse estimate only roughly covers.
-        bool isApproximate = fromOpen || toOpen || ownCentralMass;
-
-        return new EdgeDv(departDv, arriveDv, transferTime, isApproximate);
+        return DirectTransfer.Compute((IParentBody)from, 0.0, (IParentBody)to, 0.0);
     }
 }

@@ -3,7 +3,9 @@ using System.Collections.Generic;
 using Brutal.ImGuiApi;
 using Brutal.Numerics;
 using DeltaVMap.Core;
+using DeltaVMap.Mission;
 using DeltaVMap.Route;
+using KSA;
 
 namespace DeltaVMap.Render;
 
@@ -25,7 +27,7 @@ internal readonly struct PanelResult
 
 // The right-hand route panel, in two parts. The body scrolls: the controls help, the legend,
 // the route toggles and the view section, each under a header that opens and closes, then the
-// per-segment breakdown, the interstellar leg when the route has one, the detail totals, for
+// per-segment breakdown with the signal reach at the target, the interstellar leg when the route has one, the detail totals, for
 // an interstellar route its verdict and fuel estimate, the mission block (MissionSection) and
 // last the stock planner button. The footer holds the headline total, the stock Mission
 // Planner's estimate for the route (StockEstimateLine), the vehicle dV bar and the probe power
@@ -52,7 +54,13 @@ internal sealed class RoutePanelRenderer
 
     private const float BarHeight = 22f;
 
+    private const string DirectFlightNote = "The route is one direct flight, so its total is not the sum of the segments on the map.";
+
     private readonly List<(string Text, bool Disabled)> _breakdown = new();
+    // The hover text of each breakdown line, empty for a line without one.
+    private readonly List<string> _breakdownTips = new();
+    private readonly List<RouteRow> _rows = new();
+    private StockEstimateFigure? _estimate;
     private readonly List<(string Text, bool Disabled)> _totals = new();
     private readonly StockPlannerButton _plannerButton = new();
     private TextKey? _textKey;
@@ -60,6 +68,9 @@ internal sealed class RoutePanelRenderer
     // ImGui.TextDisabled reads its text as a printf format, so the "%" of the margin note is
     // doubled, else "12% piloting" prints a pointer for "%p".
     private string _marginLineFormat = "";
+
+    private (SignalReading Reading, string TargetId) _signalKey;
+    private (string Text, MissionTone Tone) _signalLine = ("", MissionTone.Muted);
 
     private string _barLabel = "";
     private float _barLabelW;
@@ -80,12 +91,15 @@ internal sealed class RoutePanelRenderer
         bool PlaneChange,
         bool ReturnTrip,
         int SectionVersion,
-        bool SectionView);
+        bool SectionView,
+        StockEstimateFigure? Estimate);
 
     public void Reset()
     {
         _breakdown.Clear();
+        _breakdownTips.Clear();
         _totals.Clear();
+        _estimate = null;
         _textKey = null;
         _barNeededKey = long.MinValue;
     }
@@ -150,10 +164,12 @@ internal sealed class RoutePanelRenderer
         }
 
         InterstellarSection? leg = interstellar ? section : null;
+        _estimate = MissionSection.ShowStockEstimate ? StockEstimateLine.Update(summary, options, leg) : null;
         EnsureText(options, view, summary, leg);
 
         ImGui.SeparatorText("Breakdown"u8);
-        DrawLineList(_breakdown);
+        DrawLineList(_breakdown, _breakdownTips);
+        DrawSignalLine(summary);
         if (leg != null)
         {
             leg.DrawControls();
@@ -203,7 +219,7 @@ internal sealed class RoutePanelRenderer
         if (_headline.MarginLine.Length > 0)
             ImGui.TextDisabled(_marginLineFormat);
         if (MissionSection.ShowStockEstimate)
-            StockEstimateLine.Draw(summary, options, leg);
+            StockEstimateLine.Draw();
         DrawVehicleBar(_headline.Needed, availableDv);
         if (mission is { HasFooterLine: true })
             mission.DrawFooterLine();
@@ -335,34 +351,45 @@ internal sealed class RoutePanelRenderer
     private void EnsureText(RouteOptions options, ViewOptions view, RouteSummary summary, InterstellarSection? leg)
     {
         var key = new TextKey(summary, view.DvScale, view.PilotingMarginPercent, options.IncludePlaneChange,
-            options.ShowReturnTrip, leg?.ViewVersion ?? 0, leg?.HasView ?? false);
+            options.ShowReturnTrip, leg?.ViewVersion ?? 0, leg?.HasView ?? false, _estimate);
         if (_textKey == key)
             return;
         _textKey = key;
         _breakdown.Clear();
+        _breakdownTips.Clear();
+        (double outbound, double back) = RouteRows.Build(summary, in _estimate, _rows);
 
         double scale = view.DvScale;
         InterstellarRoute? route = summary.Interstellar;
         bool legView = leg is { HasView: true };
-        for (int i = 0; i <= summary.Segments.Count; i++)
+        for (int i = 0; i <= _rows.Count; i++)
         {
             if (route != null && i == route.BreakdownIndex && legView)
             {
-                _breakdown.Add((leg!.DepartLine, false));
-                _breakdown.Add((leg.CoastLine, true));
-                _breakdown.Add((leg.CaptureLine, false));
+                AddLine(leg!.DepartLine, false);
+                AddLine(leg.CoastLine, true);
+                AddLine(leg.CaptureLine, false);
             }
-            if (i == summary.Segments.Count)
+            if (i == _rows.Count)
                 break;
-            RouteSegment seg = summary.Segments[i];
-            _breakdown.Add(seg.Aerobraked
-                ? (seg.Label + ": aerobrake (0)", true)
-                : (seg.Label + ": " + Format.Dv(seg.Dv * scale), false));
+            RouteRow row = _rows[i];
+            if (row.Aerobraked)
+                AddLine(row.Label + ": aerobrake (0)", true, row.Tooltip);
+            else
+                AddLine(row.Label + ": " + Format.Dv(row.Dv * scale), false, row.Tooltip);
+        }
+        if (options.Aerobraking && summary.HasAerobrakeOption && !summary.AerobrakeApplied)
+            AddLine($"A stop to aerobrake at {summary.AerobrakeBodyId} costs more than it saves, so the route flies direct.", true);
+        if (summary.DiffersFromSegments)
+        {
+            AddLine(summary.AerobrakeApplied && summary.AerobrakeBodyId != summary.Target.Body.Id
+                ? $"The route stops only at {summary.AerobrakeBodyId}, so its total is not the sum of the segments on the map."
+                : DirectFlightNote, true);
         }
 
         var input = new TotalsInput(
-            OutboundDv: route != null && legView ? leg!.RouteTotal : summary.OutboundDv * scale,
-            ReturnDv: summary.ReturnDv * scale,
+            OutboundDv: route != null && legView ? leg!.RouteTotal : outbound * scale,
+            ReturnDv: back * scale,
             PlaneChangeDv: options.IncludePlaneChange ? summary.PlaneChangeDv * scale : 0.0,
             TransferTimeSeconds: summary.TransferTimeSeconds,
             AerobrakeBodyId: summary.AerobrakeApplied ? summary.AerobrakeBodyId : null,
@@ -375,8 +402,14 @@ internal sealed class RoutePanelRenderer
         _marginLineFormat = _headline.MarginLine.Replace("%", "%%");
     }
 
+    private void AddLine(string text, bool disabled, string tooltip = "")
+    {
+        _breakdown.Add((text, disabled));
+        _breakdownTips.Add(tooltip);
+    }
+
     // The lines wrap at the panel edge, so a long label never pushes its figure out of view.
-    private static void DrawLineList(List<(string Text, bool Disabled)> lines)
+    private static void DrawLineList(List<(string Text, bool Disabled)> lines, List<string>? tooltips = null)
     {
         ImGui.PushTextWrapPos(0f);
         for (int i = 0; i < lines.Count; i++)
@@ -386,8 +419,36 @@ internal sealed class RoutePanelRenderer
                 ImGui.TextDisabled(text);
             else
                 ImGui.Text(text);
+            if (tooltips != null && tooltips[i].Length > 0)
+                ConsoleWidgets.ItemTooltip(tooltips[i].AsSpan());
         }
         ImGui.PopTextWrapPos();
+    }
+
+    // Whether the antennas of the craft reach the target of the route. The hover text is the game's
+    // own explanation of the check, and adds what it leaves out.
+    private void DrawSignalLine(RouteSummary summary)
+    {
+        Astronomical target = summary.Target.Body;
+        SignalReading reading = SignalReachReader.Get(target);
+        if (reading.Reach == CraftReach.None)
+            return;
+        var key = (reading, target.Id);
+        if (_signalKey != key)
+        {
+            _signalKey = key;
+            _signalLine = SignalReachText.TargetLine(in reading, target.Id);
+        }
+
+        ConsoleUi.StatusText(_signalLine.Text, _signalLine.Tone switch
+        {
+            MissionTone.Positive => StatusTone.Positive,
+            MissionTone.Pending => StatusTone.Pending,
+            MissionTone.Danger => StatusTone.Danger,
+            _ => StatusTone.Muted,
+        });
+        if (ImGui.IsItemHovered(ImGuiHoveredFlags.ForTooltip))
+            ConsoleWidgets.WrappedTooltip((StockSignalCheck.Explanation() + " Relays are not counted.").AsSpan());
     }
 
     private void DrawVehicleBar(double needed, double? availableDv)

@@ -128,6 +128,28 @@ internal static class TransferBurns
             dv.TransferTimeSeconds, dv.IsApproximate);
     }
 
+    // The burns of one direct flight between two bodies, whatever lies between them. toEllipse ends
+    // the flight in the loose capture ellipse of a flyby target instead of its low orbit.
+    public static TransferLegs Between(Astronomical from, double fromRadius, Astronomical to, double toRadius, bool toEllipse,
+        Func<string, BodyLadder?> ladderFor)
+    {
+        var fromBody = (IParentBody)from;
+        var toBody = (IParentBody)to;
+        EdgeDv dv = DirectTransfer.Compute(fromBody, fromRadius, toBody, toRadius);
+        (IOrbiter? fromSibling, IOrbiter? toSibling) = DirectTransfer.Siblings(fromBody, toBody);
+        bool departIsHub = fromSibling == null;
+        bool arriveIsHub = toSibling == null;
+
+        double depart = departIsHub ? dv.DepartDv : DeltaVCalculator.OberthBurn(fromBody.Mu, fromRadius, dv.DepartDv);
+        double arrive = arriveIsHub ? dv.ArriveDv : DeltaVCalculator.OberthBurn(toBody.Mu, toRadius, dv.ArriveDv);
+        bool split = toEllipse && !arriveIsHub && ladderFor(to.Id) is { CanHoldOrbit: true, SoiRadius: not null };
+        if (split)
+            arrive = Math.Max(0.0, arrive - DeltaVCalculator.EscapeToSoi(toBody.Mu, toRadius, ladderFor(to.Id)!.SoiRadius!.Value));
+
+        return new TransferLegs(depart, from, departIsHub, arrive, to, arriveIsHub, split,
+            dv.DepartDv, dv.ArriveDv, dv.TransferTimeSeconds, dv.IsApproximate);
+    }
+
     private static double OberthOrRaw(BodyLadder? ladder, double vInf)
     {
         if (ladder == null || !(ladder.LowOrbitRadius > 0.0))

@@ -393,16 +393,31 @@ static int RunMathChecks()
     Console.WriteLine();
     Console.WriteLine("[math] delta-v engine checks");
 
-    // ConicTransfer must reduce exactly to Hohmann for two bound endpoints, so the verified
-    // planet-to-planet numbers do not move when comets route through the generalized form.
+    // A periapsis match at zero eccentricity is a plain Hohmann, so the form that prices a comet
+    // on an open orbit agrees with the planet-to-planet numbers.
     {
         double mu = 1.327e20;          // ~solar gravitational parameter
         double r1 = 1.496e11;          // Earth's orbit
         double r2 = 2.279e11;          // Mars's orbit
         DeltaVCalculator.Hohmann(mu, r1, r2, out double hd, out double ha);
-        DeltaVCalculator.ConicTransfer(mu, r1, false, 0.0, r2, false, 0.0, out double td, out double ta);
-        fails += Approx("ConicTransfer depart == Hohmann", td, hd, 1e-6);
-        fails += Approx("ConicTransfer arrive == Hohmann", ta, ha, 1e-6);
+        DeltaVCalculator.TransferBetweenSpeeds(mu, r1, DeltaVCalculator.PeriapsisSpeed(mu, r1, 0.0),
+            r2, DeltaVCalculator.PeriapsisSpeed(mu, r2, 0.0), out double td, out double ta);
+        fails += Approx("periapsis match depart == Hohmann", td, hd, 1e-6);
+        fails += Approx("periapsis match arrive == Hohmann", ta, ha, 1e-6);
+    }
+
+    // A flight from Earth to Phobos arrives at Mars with 2648 m/s of excess and meets Phobos deep in
+    // the well of Mars, where Phobos circles at 2137 m/s.
+    {
+        double mu = 4.282965e13;
+        double r = 9.3795e6;
+        double vPhobos = DeltaVCalculator.CircularSpeed(mu, r);
+        double excess = DeltaVCalculator.CarryExcessDown(mu, r, vPhobos, 2648.0);
+        fails += Approx("excess at Phobos", excess, 1881.13, 1e-5);
+        fails += Approx("excess without a well is the difference of the speeds",
+            DeltaVCalculator.CarryExcessDown(0.0, r, 500.0, 2000.0), 1500.0, 1e-9);
+        fails += Approx("a parabolic arrival leaves (sqrt(2) - 1) of the moon's speed",
+            DeltaVCalculator.CarryExcessDown(mu, r, vPhobos, 0.0), (Math.Sqrt(2.0) - 1.0) * vPhobos, 1e-9);
     }
 
     // PeriapsisSpeed: circular at e=0, escape (sqrt(2) circular) at e=1.
@@ -422,7 +437,8 @@ static int RunMathChecks()
         double rp = 0.9e11;
         double e = 3.0;
         DeltaVCalculator.Hohmann(mu, r1, rp, out _, out double circArrive);
-        DeltaVCalculator.ConicTransfer(mu, r1, false, 0.0, rp, true, e, out _, out double openArrive);
+        DeltaVCalculator.TransferBetweenSpeeds(mu, r1, DeltaVCalculator.CircularSpeed(mu, r1),
+            rp, DeltaVCalculator.PeriapsisSpeed(mu, rp, e), out _, out double openArrive);
         fails += Check("comet arrival dearer than circular", openArrive > circArrive);
     }
 
@@ -1828,6 +1844,10 @@ static int RunStockEstimateChecks()
     Console.WriteLine("[stock-estimate] mirrored planner inputs and the estimate line");
 
     fails += Approx("exhaust speed of 300 s", StockEstimateMath.ExhaustSpeed(300f), 2941.995, 1e-12);
+    fails += Check("no stage text without a burn", StockEstimateMath.StageText(Array.Empty<int>()) == "");
+    fails += Check("one stage", StockEstimateMath.StageText(new[] { 3 }) == "Flown by stage 3");
+    fails += Check("two stages", StockEstimateMath.StageText(new[] { 1, 2 }) == "Flown by stages 1 and 2");
+    fails += Check("three stages", StockEstimateMath.StageText(new[] { 1, 2, 3 }) == "Flown by stages 1, 2 and 3");
     fails += Approx("frontal area of a 2 m by 4 m box", StockEstimateMath.FrontalArea(-1.0, 1.0, -2.0, 2.0), 2.0 * Math.PI, 1e-12);
     fails += Check("no frontal area without depth", StockEstimateMath.FrontalArea(1.0, 1.0, -2.0, 2.0) == 0.0);
     fails += Check("no frontal area for an empty box", StockEstimateMath.FrontalArea(0.0, -1.0, 0.0, -1.0) == 0.0);
@@ -2112,6 +2132,23 @@ static int RunMissionChecks()
     fails += Check("a stop of several names its number",
         MissionText.Summary(new MissionRouteGoal("Mars", RouteEnd.Orbit, false, false), RouteArrival.Orbit, false, 1, 2) == "MARS, ORBIT, STOP 1 OF 2"
         && MissionText.Summary(new MissionRouteGoal("Mars", RouteEnd.Orbit, true, false), RouteArrival.Orbit, false, 1, 1) == "MARS, ORBIT, RETURN");
+
+    static string SignalTip(CraftReach reach) => SignalReachText.TooltipLine(new SignalReading(reach, "Earth"));
+    static (string, MissionTone) SignalAt(CraftReach reach, string target) => SignalReachText.TargetLine(new SignalReading(reach, "Earth"), target);
+    fails += Check("no signal reading shows no line",
+        SignalReachText.TooltipLine(default).Length == 0 && SignalReachText.TargetLine(default, "Mars").Text.Length == 0);
+    fails += Check("the signal lines of a body tooltip",
+        SignalTip(CraftReach.StationBody) == "Ground stations are on Earth"
+        && SignalTip(CraftReach.Always) == "Direct signal to Earth: always in range"
+        && SignalTip(CraftReach.PartOfOrbit) == "Direct signal to Earth: out of range for part of its orbit"
+        && SignalTip(CraftReach.Never) == "Direct signal to Earth: out of range"
+        && SignalTip(CraftReach.NoAntenna) == "Direct signal to Earth: no antenna");
+    fails += Check("the signal line of the route target",
+        SignalAt(CraftReach.StationBody, "Earth") == ("GROUND STATIONS ARE ON EARTH", MissionTone.Positive)
+        && SignalAt(CraftReach.Always, "Luna") == ("DIRECT SIGNAL TO EARTH: LUNA ALWAYS IN RANGE", MissionTone.Positive)
+        && SignalAt(CraftReach.PartOfOrbit, "Mars") == ("DIRECT SIGNAL TO EARTH: MARS OUT OF RANGE FOR PART OF ITS ORBIT", MissionTone.Pending)
+        && SignalAt(CraftReach.Never, "Pluto") == ("DIRECT SIGNAL TO EARTH: PLUTO OUT OF RANGE", MissionTone.Danger)
+        && SignalAt(CraftReach.NoAntenna, "Mars") == ("DIRECT SIGNAL TO EARTH: NO ANTENNA", MissionTone.Danger));
 
     fails += Check("no battery wins over a covered draw", PowerMath.Forecast(false, 100.0, 1.0, 5.0) == (DrainKind.NoBattery, 0.0));
     fails += Check("a covered draw does not drain", PowerMath.Forecast(true, 100.0, 5.0, 5.0) == (DrainKind.NotDraining, double.PositiveInfinity));
