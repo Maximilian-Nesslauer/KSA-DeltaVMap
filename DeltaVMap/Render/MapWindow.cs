@@ -2221,9 +2221,9 @@ internal sealed class MapWindow : ImGuiWindow
         bool opened = _openedSinceStateCheck;
         _openedSinceStateCheck = false;
         // A vessel that left for another body keeps the map as it is (_reevaluateRoot), and so does
-        // one on its way up or down while the map is open, until it is in orbit or on the ground.
+        // one on its way up or down on an open map that shows it, until it is in orbit or on the ground.
         if (ClassifyAt(root) is not { } now
-            || (!opened && !root.IsHubOnly && StateClassifier.IsSuborbital(Program.ControlledVehicle!, root.Ladder)))
+            || (!opened && _builtState != null && !root.IsHubOnly && StateClassifier.IsSuborbital(Program.ControlledVehicle!, root.Ladder)))
             return false;
         return _builtState is not { } built || built.IsOutdated(in now, StateRadiusTolerance);
     }
