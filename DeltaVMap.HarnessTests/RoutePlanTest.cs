@@ -144,16 +144,30 @@ public sealed class RoutePlanTest : IHarnessTest
             ground.IsOutdated(in before, 0.05) && before.IsOutdated(in ground, 0.05) && before.IsOutdated(in raised, 0.05)
             && raised.IsOutdated(in climbed, 0.05));
         bool inOrbit = !StateClassifier.IsSuborbital(vehicle, earth.Ladder);
-        // Half the circular speed at this height falls back to the ground.
+        // Both of these speeds at this height fall back to the ground, the slower one on a path whose
+        // semi-major axis is below the low orbit.
         Orbit circular = vehicle.Orbit;
-        vehicle.Teleport(Orbit.CreateFromStateCci(earth.Body, Universe.GetElapsedTime(), circular.StateVectors.PositionCci,
-            circular.StateVectors.VelocityCci * 0.5, circular.OrbitLineColor), null, null);
+        vehicle.Teleport(WithSpeed(earth, circular, 0.5), null, null);
+        ClassifiedState high = StateClassifier.ClassifyForMap(vehicle, earth.Ladder);
+        ok &= Check("a path that reaches above the low orbit keeps its own state",
+            StateClassifier.IsSuborbital(vehicle, earth.Ladder) && high.Kind == StateKind.YouAreHere && high.Radius > earth.Ladder.LowOrbitRadius);
+        vehicle.Teleport(WithSpeed(earth, circular, 0.1), null, null);
         ok &= Check("a vessel on its way up or down is suborbital, one in orbit is not",
             inOrbit && StateClassifier.IsSuborbital(vehicle, earth.Ladder));
+        ClassifiedState falling = StateClassifier.ClassifyForMap(vehicle, earth.Ladder);
+        ok &= Check("a map opened on the way up or down starts at the ground",
+            StateClassifier.Classify(vehicle, earth.Ladder).Radius < earth.Ladder.LowOrbitRadius
+            && falling.Kind == StateKind.Surface && falling.Radius == earth.Ladder.MeanRadius);
         ok &= Check("the same orbit does not", !raised.IsOutdated(in raised, 0.05) && !raised.IsOutdated(in nudged, 0.05));
         vehicle.Teleport(VehicleSpawner.CircularCci(earth.Body, earth.Body.MeanRadius + VesselAltitude, Universe.GetElapsedTime()), null, null);
         PartTree.FlushDirtyDerived();
         return ok;
+    }
+
+    private static Orbit WithSpeed(PhysicalNode body, Orbit orbit, double factor)
+    {
+        return Orbit.CreateFromStateCci(body.Body, Universe.GetElapsedTime(), orbit.StateVectors.PositionCci,
+            orbit.StateVectors.VelocityCci * factor, orbit.OrbitLineColor);
     }
 
     private static bool CheckRoute(SystemGraph graph, PhysicalNode earth, string fromId, StateKind fromKind,

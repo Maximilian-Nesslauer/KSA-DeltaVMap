@@ -37,7 +37,7 @@ internal sealed class StateNode
     public bool IsYouAreHere { get; set; }
 
     // Set on a cruise "you are here" node whose vehicle is on an open orbit around its star or
-    // barycenter (ClassifiedState.IsOpenCruise). The router then prices no cruise legs from it.
+    // barycenter (ClassifiedState.IsOpenCruise). A route then has no orbit to leave from.
     public bool IsOpenCruise { get; init; }
 
     // Set only on a MinorGroup node: the minor bodies aggregated into this "+N" group,

@@ -10,8 +10,8 @@ namespace DeltaVMap.HarnessTests;
 // Every route between the low orbits of two bodies of one star system costs what the stock Mission
 // Planner's transfer costs, takes as long, and costs the same in both directions, also between
 // moons of different planets. The map's own formula, the fallback, gives the same figures. A tick on
-// aerobraking never raises a total, and a map rooted at a star or barycenter without the vessel prices
-// every segment along its routes.
+// aerobraking never raises a total, and a route on a map rooted at a star or barycenter without the
+// vessel counts from the edge of the sphere of influence of the first body it reaches.
 public sealed class StockRouteTest : IHarnessTest
 {
     private const string Tag = "[dvmap-stock-route]";
@@ -44,7 +44,9 @@ public sealed class StockRouteTest : IHarnessTest
             DirectTransfer.UseStock = true;
             ok &= Check("the own formula prices the same routes", own.Count == stock.Count);
             ok &= CheckAerobrakeStop(graph);
-            ok &= CheckHubRoots(graph);
+            ok &= CheckHubRoots(graph, fullLadder: false, openCruise: false);
+            ok &= CheckHubRoots(graph, fullLadder: true, openCruise: false);
+            ok &= CheckHubRoots(graph, fullLadder: true, openCruise: true);
             ok &= CheckVesselOrbit(graph);
         }
         catch (Exception ex)
@@ -209,64 +211,111 @@ public sealed class StockRouteTest : IHarnessTest
             : null;
     }
 
-    // Without an orbit to leave from a route pays the segments of the map one by one, the links to
-    // the planets are free, and a planet entered along such a link takes no aerobrake.
-    private static bool CheckHubRoots(SystemGraph graph)
+    // Without an orbit to leave from a route is one flight from the edge of the sphere of influence of
+    // the first body it reaches, whose air can brake it too. To another star it leaves from the
+    // parking orbit of the star the map is rooted at.
+    private static bool CheckHubRoots(SystemGraph graph, bool fullLadder, bool openCruise)
     {
         int roots = 0;
-        int routes = 0;
+        int planets = 0;
         int moons = 0;
+        int toOtherStars = 0;
+        bool hasSiblings = false;
         int failures = 0;
         var options = new RouteOptions { ShowReturnTrip = true };
+        var buildOptions = new BuildOptions(fullLadder, showMinorBodies: true, showComets: true);
         foreach (PhysicalNode root in graph.AllNodes)
         {
             if (!root.IsHubOnly)
                 continue;
+            // With several systems an open orbit around a system root is priced as an interstellar trip.
+            if (openCruise && root.IsSystemRoot && graph.HasSeveralSystems)
+                continue;
             roots++;
-            VisualTree tree = VisualTree.Build(graph, new DvCache(), root, null, BuildOptions.Default);
+            ClassifiedState? vessel = openCruise
+                ? new ClassifiedState(StateKind.YouAreHere, 3.0 * root.Ladder.LowOrbitRadius, isOpenCruise: true)
+                : null;
+            VisualTree tree = VisualTree.Build(graph, new DvCache(), root, vessel, buildOptions);
+            StateNode origin = openCruise ? tree.YouAreHere! : tree.Root;
+            hasSiblings |= root.Parent is { } parent && parent.Children.Any(other => other.IsHubOnly && !ReferenceEquals(other, root));
             foreach (PhysicalNode to in graph.AllNodes)
             {
                 if (ReferenceEquals(to, root) || tree.FindBodyNode(to.Id, StateKind.LowOrbit) is not { } target
-                    || RouteFinder.FindPath(tree.Root, target) is not { } path)
+                    || RouteFinder.FindPath(origin, target) is not { } path)
                     continue;
                 RouteSummary route = RouteAccumulator.Accumulate(path, graph, options, RouteContext.None);
                 if (route.Interstellar != null)
                     continue;
+                RouteSummary braked = RouteAccumulator.Accumulate(path, graph, new RouteOptions { Aerobraking = true }, RouteContext.None);
 
-                routes++;
-                double expected = 0.0;
-                string? entered = null;
+                // The bodies from the target up to the one below the root, which the route enters first.
+                var chain = new List<PhysicalNode>();
+                for (PhysicalNode? body = to; body != null && !ReferenceEquals(body, root); body = body.Parent)
+                    chain.Add(body);
+                bool below = chain[^1].Parent != null;
+                double expected;
+                if (!below)
+                {
+                    toOtherStars++;
+                    EdgeDv legs = DirectTransfer.Compute(root.Body, root.Ladder.LowOrbitRadius, to.Body, to.Ladder.LowOrbitRadius);
+                    expected = Oberth(root, legs.DepartDv) + Oberth(to, legs.ArriveDv);
+                }
+                else if (chain.Count == 1)
+                {
+                    planets++;
+                    expected = to.Ladder.SoiRadius is double soi
+                        ? DeltaVCalculator.EscapeToSoi(to.Body.Mu, to.Ladder.LowOrbitRadius, soi)
+                        : Oberth(to, 0.0);
+                }
+                else
+                {
+                    moons++;
+                    double excess = 0.0;
+                    for (int i = chain.Count - 2; i >= 0; i--)
+                    {
+                        Orbit orbit = ((IOrbiter)chain[i].Astro).Orbit;
+                        double radius = OrbitalStates.TransferRadius(orbit);
+                        double speed = orbit.IsBound()
+                            ? Math.Sqrt(orbit.Mu / radius)
+                            : Math.Sqrt(orbit.Parent.Mu * (1.0 + orbit.Eccentricity) / radius);
+                        excess = Math.Abs(Math.Sqrt(excess * excess + 2.0 * orbit.Parent.Mu / radius) - speed);
+                    }
+                    expected = Oberth(to, excess);
+                }
+
+                double drawn = 0.0;
                 foreach (RouteStep step in path.Steps)
                 {
-                    Edge edge = step.Edge;
-                    if (edge.IsTransfer)
-                    {
-                        moons++;
-                        TransferLegs legs = TransferBurns.ComputeLegs(edge, graph.LadderFor);
-                        expected += legs.Total;
-                        if (OrbitalStates.HasUsableAtmosphere(legs.ArriveBody))
-                            entered = legs.ArriveBody.Id;
-                    }
-                    else if (!edge.IsStructural)
-                    {
-                        expected += edge.LadderDv;
-                    }
+                    if (step.Edge.IsTransfer)
+                        drawn += TransferBurns.ComputeLegs(step.Edge, graph.LadderFor).Total;
+                    else if (!step.Edge.IsStructural)
+                        drawn += step.Edge.LadderDv;
                 }
-                RouteSummary braked = RouteAccumulator.Accumulate(path, graph, new RouteOptions { Aerobraking = true }, RouteContext.None);
-                bool named = route.Segments.TrueForAll(s => !Enum.TryParse(s.Label.Split(' ')[0], out SegmentKind kind) || s.Label.Contains(' '));
-                bool ok = Near(route.OutboundDv, expected, 1e-9) && Near(route.ReturnDv, expected, 1e-9) && named
-                    && route.AerobrakeBodyId == entered && braked.OutboundDv <= route.OutboundDv
-                    && braked.AerobrakeApplied == (entered != null) && route.Steps == null;
-                if (!ok && failures++ < MaxLoggedFailures)
+                bool differs = !(below && chain.Count == 1) && Math.Abs(expected - drawn) >= 1.0;
+                bool air = chain.Exists(body => OrbitalStates.HasUsableAtmosphere(body.Astro));
+                bool ok = Near(route.OutboundDv, expected, 1e-9) && Near(route.ReturnDv, expected, 1e-9)
+                    && route.EnteredBodyId == (below ? chain[^1].Id : null) && (!below || route.TransferTimeSeconds == 0.0)
+                    && route.DiffersFromSegments == differs && route.HasAerobrakeOption == air && !route.HasReturnAerobrakeOption && route.Steps == null
+                    && braked.AerobrakeApplied == braked.OutboundDv < route.OutboundDv && braked.OutboundDv <= route.OutboundDv
+                    && (!below || !OrbitalStates.HasUsableAtmosphere(to.Astro) || braked.OutboundDv == 0.0);
+                if (!ok && failures++ < MaxLoggedFailures || to.Id is "Europa" or "Titan" or "Phobos" or "Jupiter")
                 {
                     HarnessLog.Line(FormattableString.Invariant(
-                        $"{Tag} {root.Id} -> {to.Id}: {route.OutboundDv:F1} back {route.ReturnDv:F1} m/s, segments {expected:F1}, aerobrake at {route.AerobrakeBodyId ?? "none"}: {string.Join(", ", route.Segments.ConvertAll(s => s.Label))}"));
+                        $"{Tag} {root.Id} -> {to.Id}: {route.OutboundDv:F1} back {route.ReturnDv:F1} m/s, expected {expected:F1}, aerobraked {braked.OutboundDv:F1}, counts from {route.EnteredBodyId ?? "an orbit"}: {string.Join(", ", route.Segments.ConvertAll(s => s.Label))}"));
                 }
             }
         }
-        HarnessLog.Line($"{Tag} {roots} stars and barycenters as the root, {routes} routes, {moons} transfers on them");
-        return Check("a map rooted at a star was checked with routes to moons", roots > 0 && moons > 0)
-            & Check("a route from a star without the vessel pays every segment and names its burns", failures == 0);
+        string detail = (fullLadder ? "with" : "without") + (openCruise ? " a vessel on an open orbit and with" : "");
+        HarnessLog.Line($"{Tag} {roots} stars and barycenters as the root {detail} the full ladder, routes to {planets} bodies below them, {moons} moons, {toOtherStars} beside them");
+        // In a universe where every star is a system root, the open orbits are all interstellar.
+        bool covered = roots == 0 ? openCruise : planets > 0 && (moons > 0 || openCruise) && toOtherStars > 0 == hasSiblings;
+        return Check($"a map rooted at a star was checked with every kind of route {detail} the full ladder", covered)
+            & Check($"a route from a star without the vessel counts from the first body it reaches {detail} the full ladder", failures == 0);
+    }
+
+    private static double Oberth(PhysicalNode body, double excess)
+    {
+        return DeltaVCalculator.OberthBurn(body.Body.Mu, body.Ladder.LowOrbitRadius, excess);
     }
 
     // A vessel in a higher orbit leaves from there, without going down to the low orbit first.

@@ -137,6 +137,10 @@ internal sealed class MapWindow : ImGuiWindow
     // of these.
     private bool _reevaluateRoot;
 
+    // The vessel can have landed and launched again while the window was closed, so the first state
+    // check after opening also counts during a climb or a fall.
+    private bool _openedSinceStateCheck;
+
     // The controlled vehicle and its parent body as last seen, so FollowVessel acts only on a
     // change and never overrides a manual re-root or a System pick on its own.
     private Vehicle? _egoVehicle;
@@ -343,6 +347,7 @@ internal sealed class MapWindow : ImGuiWindow
 
     public void Open()
     {
+        _openedSinceStateCheck = true;
         _show = true;
         _reevaluateRoot = true;
         _missionOpening = true;
@@ -2213,10 +2218,12 @@ internal sealed class MapWindow : ImGuiWindow
             || Stopwatch.GetElapsedTime(_stateCheckedAt).TotalSeconds < StateCheckSeconds)
             return false;
         _stateCheckedAt = Stopwatch.GetTimestamp();
+        bool opened = _openedSinceStateCheck;
+        _openedSinceStateCheck = false;
         // A vessel that left for another body keeps the map as it is (_reevaluateRoot), and so does
-        // one on its way up or down, until it is in orbit or on the ground.
+        // one on its way up or down on an open map that shows it, until it is in orbit or on the ground.
         if (ClassifyAt(root) is not { } now
-            || (!root.IsHubOnly && StateClassifier.IsSuborbital(Program.ControlledVehicle!, root.Ladder)))
+            || (!opened && _builtState != null && !root.IsHubOnly && StateClassifier.IsSuborbital(Program.ControlledVehicle!, root.Ladder)))
             return false;
         return _builtState is not { } built || built.IsOutdated(in now, StateRadiusTolerance);
     }
@@ -2231,7 +2238,7 @@ internal sealed class MapWindow : ImGuiWindow
         {
             return root.IsHubOnly
                 ? StateClassifier.ClassifyCruise(vehicle)
-                : StateClassifier.Classify(vehicle, root.Ladder);
+                : StateClassifier.ClassifyForMap(vehicle, root.Ladder);
         }
         catch (Exception ex)
         {
