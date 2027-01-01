@@ -97,17 +97,13 @@ internal static class StateClassifier
         return vehicle.HasMeaningfulOrbit && vehicle.Orbit.Periapsis < ladder.MeanRadius;
     }
 
-    // The state to build a map for. A vehicle on its way up or down keeps the state the map was built
-    // for before. Without one, a path that is still too low for any orbit counts as the ground it
-    // left or falls to, or as the low orbit at a body without ground.
-    public static ClassifiedState ClassifyForMap(Vehicle vehicle, BodyLadder ladder, ClassifiedState? previous)
+    // The state to build a map for. A vehicle on its way up or down whose path is still too low for
+    // any orbit counts as on the ground it left or falls to, or in the low orbit of a body without
+    // ground.
+    public static ClassifiedState ClassifyForMap(Vehicle vehicle, BodyLadder ladder)
     {
         ClassifiedState state = Classify(vehicle, ladder);
-        if (!IsSuborbital(vehicle, ladder))
-            return state;
-        if (previous is { } kept)
-            return kept;
-        if (state.Radius >= ladder.LowOrbitRadius)
+        if (!IsSuborbital(vehicle, ladder) || state.Radius >= ladder.LowOrbitRadius)
             return state;
         return ladder.HasSurface
             ? new ClassifiedState(StateKind.Surface, ladder.MeanRadius)

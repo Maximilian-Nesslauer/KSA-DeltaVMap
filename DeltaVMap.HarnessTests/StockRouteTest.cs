@@ -44,8 +44,9 @@ public sealed class StockRouteTest : IHarnessTest
             DirectTransfer.UseStock = true;
             ok &= Check("the own formula prices the same routes", own.Count == stock.Count);
             ok &= CheckAerobrakeStop(graph);
-            ok &= CheckHubRoots(graph, fullLadder: false);
-            ok &= CheckHubRoots(graph, fullLadder: true);
+            ok &= CheckHubRoots(graph, fullLadder: false, openCruise: false);
+            ok &= CheckHubRoots(graph, fullLadder: true, openCruise: false);
+            ok &= CheckHubRoots(graph, fullLadder: true, openCruise: true);
             ok &= CheckVesselOrbit(graph);
         }
         catch (Exception ex)
@@ -213,12 +214,13 @@ public sealed class StockRouteTest : IHarnessTest
     // Without an orbit to leave from a route is one flight from the edge of the sphere of influence of
     // the first body it reaches, whose air can brake it too. To another star it leaves from the
     // parking orbit of the star the map is rooted at.
-    private static bool CheckHubRoots(SystemGraph graph, bool fullLadder)
+    private static bool CheckHubRoots(SystemGraph graph, bool fullLadder, bool openCruise)
     {
         int roots = 0;
         int planets = 0;
         int moons = 0;
         int toOtherStars = 0;
+        bool hasSiblings = false;
         int failures = 0;
         var options = new RouteOptions { ShowReturnTrip = true };
         var buildOptions = new BuildOptions(fullLadder, showMinorBodies: true, showComets: true);
@@ -226,12 +228,20 @@ public sealed class StockRouteTest : IHarnessTest
         {
             if (!root.IsHubOnly)
                 continue;
+            // With several systems an open orbit around a system root is priced as an interstellar trip.
+            if (openCruise && root.IsSystemRoot && graph.HasSeveralSystems)
+                continue;
             roots++;
-            VisualTree tree = VisualTree.Build(graph, new DvCache(), root, null, buildOptions);
+            ClassifiedState? vessel = openCruise
+                ? new ClassifiedState(StateKind.YouAreHere, 3.0 * root.Ladder.LowOrbitRadius, isOpenCruise: true)
+                : null;
+            VisualTree tree = VisualTree.Build(graph, new DvCache(), root, vessel, buildOptions);
+            StateNode origin = openCruise ? tree.YouAreHere! : tree.Root;
+            hasSiblings |= root.Parent is { } parent && parent.Children.Any(other => other.IsHubOnly && !ReferenceEquals(other, root));
             foreach (PhysicalNode to in graph.AllNodes)
             {
                 if (ReferenceEquals(to, root) || tree.FindBodyNode(to.Id, StateKind.LowOrbit) is not { } target
-                    || RouteFinder.FindPath(tree.Root, target) is not { } path)
+                    || RouteFinder.FindPath(origin, target) is not { } path)
                     continue;
                 RouteSummary route = RouteAccumulator.Accumulate(path, graph, options, RouteContext.None);
                 if (route.Interstellar != null)
@@ -273,10 +283,19 @@ public sealed class StockRouteTest : IHarnessTest
                     expected = Oberth(to, excess);
                 }
 
+                double drawn = 0.0;
+                foreach (RouteStep step in path.Steps)
+                {
+                    if (step.Edge.IsTransfer)
+                        drawn += TransferBurns.ComputeLegs(step.Edge, graph.LadderFor).Total;
+                    else if (!step.Edge.IsStructural)
+                        drawn += step.Edge.LadderDv;
+                }
+                bool differs = !(below && chain.Count == 1) && Math.Abs(expected - drawn) >= 1.0;
                 bool air = chain.Exists(body => OrbitalStates.HasUsableAtmosphere(body.Astro));
                 bool ok = Near(route.OutboundDv, expected, 1e-9) && Near(route.ReturnDv, expected, 1e-9)
                     && route.EnteredBodyId == (below ? chain[^1].Id : null) && (!below || route.TransferTimeSeconds == 0.0)
-                    && route.HasAerobrakeOption == air && !route.HasReturnAerobrakeOption && route.Steps == null
+                    && route.DiffersFromSegments == differs && route.HasAerobrakeOption == air && !route.HasReturnAerobrakeOption && route.Steps == null
                     && braked.AerobrakeApplied == braked.OutboundDv < route.OutboundDv && braked.OutboundDv <= route.OutboundDv
                     && (!below || !OrbitalStates.HasUsableAtmosphere(to.Astro) || braked.OutboundDv == 0.0);
                 if (!ok && failures++ < MaxLoggedFailures || to.Id is "Europa" or "Titan" or "Phobos" or "Jupiter")
@@ -286,9 +305,11 @@ public sealed class StockRouteTest : IHarnessTest
                 }
             }
         }
-        string detail = fullLadder ? "with" : "without";
+        string detail = (fullLadder ? "with" : "without") + (openCruise ? " a vessel on an open orbit and with" : "");
         HarnessLog.Line($"{Tag} {roots} stars and barycenters as the root {detail} the full ladder, routes to {planets} bodies below them, {moons} moons, {toOtherStars} beside them");
-        return Check($"a map rooted at a star was checked with routes to moons {detail} the full ladder", roots > 0 && planets > 0 && moons > 0)
+        // In a universe where every star is a system root, the open orbits are all interstellar.
+        bool covered = roots == 0 ? openCruise : planets > 0 && (moons > 0 || openCruise) && toOtherStars > 0 == hasSiblings;
+        return Check($"a map rooted at a star was checked with every kind of route {detail} the full ladder", covered)
             & Check($"a route from a star without the vessel counts from the first body it reaches {detail} the full ladder", failures == 0);
     }
 

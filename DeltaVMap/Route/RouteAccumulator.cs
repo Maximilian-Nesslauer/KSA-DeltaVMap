@@ -243,8 +243,10 @@ internal static class RouteAccumulator
         if (flights != null)
         {
             // The link from a star to a planet carries no figure on the map to compare with, so only
-            // the way on from that planet can differ.
-            bool comparable = entered != null ? entered.Id != path.Target.Body.Id : !SystemGraph.IsHubOnlyBody(path.Origin.Body);
+            // the way on from that planet can differ. To another star the map shows the whole way.
+            bool comparable = entered != null
+                ? entered.Id != path.Target.Body.Id
+                : !SystemGraph.IsHubOnlyBody(path.Origin.Body) || LeavesStar(path);
             summary.DiffersFromSegments = comparable && Math.Abs(baseSum - mapSum) >= 1.0;
             // The time to reach the entered body is unknown, so the rest alone would mislead.
             if (entered == null)
@@ -430,6 +432,16 @@ internal static class RouteAccumulator
                 entered = step.Edge.To.Kind == StateKind.Hub ? null : step.Edge.To.Body;
         }
         return entered;
+    }
+
+    private static bool LeavesStar(RoutePath path)
+    {
+        foreach (RouteStep step in path.Steps)
+        {
+            if (step.Forward && step.Edge.IsStructural && step.Edge.To.Kind == StateKind.Hub)
+                return true;
+        }
+        return false;
     }
 
     private static bool LeavesFromOwnOrbit(StateNode origin, Edge edge)
