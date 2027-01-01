@@ -378,6 +378,8 @@ internal sealed class RoutePanelRenderer
             else
                 AddLine(row.Label + ": " + Format.Dv(row.Dv * scale), false, row.Tooltip);
         }
+        if (summary.EnteredBodyId is { } entered)
+            AddLine($"There is no orbit to start from, so the trip to {entered} is not included. The route counts from the edge of its sphere of influence.", true);
         if (options.Aerobraking && summary.HasAerobrakeOption && !summary.AerobrakeApplied)
             AddLine($"A stop to aerobrake at {summary.AerobrakeBodyId} costs more than it saves, so the route flies direct.", true);
         if (summary.DiffersFromSegments)

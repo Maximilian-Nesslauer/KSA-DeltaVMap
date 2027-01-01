@@ -49,6 +49,20 @@ internal static class DirectTransfer
         return (fromChain.Count > 0 ? fromChain[^1] : null, toChain.Count > 0 ? toChain[^1] : null);
     }
 
+    // The excess speed at a body for a vessel that crosses the edge of the sphere of influence of
+    // entered with no excess speed, where the body orbits entered directly or through its own planet.
+    // Zero at entered itself.
+    public static double ExcessAfterEntry(IParentBody entered, IParentBody body, out bool approximate)
+    {
+        List<IOrbiter> chain = AncestorChain(body);
+        int top = chain.FindIndex(orbiter => ReferenceEquals(orbiter, entered));
+        if (top < 0)
+            throw new ArgumentException("An entry requires a body inside the sphere of influence it enters.");
+        chain.RemoveRange(top, chain.Count - top);
+        approximate = IsRough(chain);
+        return CarryDown(chain, chain.Count, 0.0);
+    }
+
     // The orbiters from body up to the child of its system root, innermost first.
     private static List<IOrbiter> AncestorChain(IParentBody body)
     {
@@ -117,8 +131,8 @@ internal static class DirectTransfer
         double r1 = TopRadius(fromChain, fromRadius);
         double r2 = TopRadius(toChain, toRadius);
         DeltaVCalculator.TransferBetweenSpeeds(mu, r1, TopSpeed(mu, fromChain, r1), r2, TopSpeed(mu, toChain, r2), out depart, out arrive);
-        depart = CarryDown(fromChain, depart);
-        arrive = CarryDown(toChain, arrive);
+        depart = CarryDown(fromChain, fromChain.Count - 1, depart);
+        arrive = CarryDown(toChain, toChain.Count - 1, arrive);
     }
 
     private static double TopRadius(List<IOrbiter> chain, double hubRadius)
@@ -140,9 +154,10 @@ internal static class DirectTransfer
             : DeltaVCalculator.PeriapsisSpeed(orbit.Parent.Mu, radius, orbit.Eccentricity);
     }
 
-    private static double CarryDown(List<IOrbiter> chain, double excess)
+    // Carries an excess speed down through the lowest count orbiters of the chain.
+    private static double CarryDown(List<IOrbiter> chain, int count, double excess)
     {
-        for (int i = chain.Count - 2; i >= 0; i--)
+        for (int i = count - 1; i >= 0; i--)
         {
             Orbit orbit = chain[i].Orbit;
             double radius = OrbitalStates.TransferRadius(orbit);

@@ -150,6 +150,11 @@ public sealed class RoutePlanTest : IHarnessTest
             circular.StateVectors.VelocityCci * 0.5, circular.OrbitLineColor), null, null);
         ok &= Check("a vessel on its way up or down is suborbital, one in orbit is not",
             inOrbit && StateClassifier.IsSuborbital(vehicle, earth.Ladder));
+        ClassifiedState falling = StateClassifier.ClassifyForMap(vehicle, earth.Ladder, previous: null);
+        ClassifiedState kept = StateClassifier.ClassifyForMap(vehicle, earth.Ladder, before);
+        ok &= Check("a map opened on the way up or down starts at the ground, an open one keeps its start",
+            StateClassifier.Classify(vehicle, earth.Ladder).Radius < earth.Ladder.LowOrbitRadius
+            && falling.Kind == StateKind.Surface && kept.Kind == before.Kind && kept.Radius == before.Radius);
         ok &= Check("the same orbit does not", !raised.IsOutdated(in raised, 0.05) && !raised.IsOutdated(in nudged, 0.05));
         vehicle.Teleport(VehicleSpawner.CircularCci(earth.Body, earth.Body.MeanRadius + VesselAltitude, Universe.GetElapsedTime()), null, null);
         PartTree.FlushDirtyDerived();

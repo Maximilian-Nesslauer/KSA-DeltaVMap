@@ -122,6 +122,10 @@ internal sealed class RouteSummary
     // they do, so its cost is not the sum of the figures drawn along it.
     public bool DiffersFromSegments { get; set; }
 
+    // The body at the edge of whose sphere of influence the route starts to count, null for a route
+    // that leaves from an orbit.
+    public string? EnteredBodyId { get; set; }
+
     // Outbound aerobrake (the destination, or the last body with air on the way there). Applied stays
     // false for a planet on the way when stopping there costs more than the direct flight.
     public bool HasAerobrakeOption { get; set; }
@@ -154,7 +158,8 @@ internal sealed class RouteSummary
 // star system that is one direct transfer (DirectTransfer) from the orbit the route starts in to
 // the destination, whatever bodies the drawn path runs through: a trip from Earth to Phobos never
 // stops in a low orbit of Mars, and one from Luna to Mars leaves Luna, not Earth. The ladder
-// edges at both ends carry their own exact dV.
+// edges at both ends carry their own exact dV. A route from a star without an orbit to leave from
+// counts from the edge of the sphere of influence of the first body it reaches (EnteredBody).
 //
 // A route that crosses an Interstellar edge, or leaves an open cruise through an Approach
 // edge, folds everything from that edge to the last Approach edge into one InterstellarRoute:
@@ -173,15 +178,16 @@ internal static class RouteAccumulator
         var summary = new RouteSummary { Origin = path.Origin, Target = path.Target };
 
         (int first, int last) = FlightSteps(path);
-        string? aeroId = AerobrakeBody(path, stopsAtLinks: first >= 0, ladderFor);
+        Astronomical? entered = EnteredBody(path);
+        summary.EnteredBodyId = entered?.Id;
+        string? aeroId = AerobrakeBody(path, ladderFor);
         summary.HasAerobrakeOption = aeroId != null;
         summary.AerobrakeBodyId = aeroId;
         string? brakeId = options.Aerobraking ? aeroId : null;
 
-        // Without flights the route starts at a star or barycenter with no orbit to leave from, so it
-        // has no direct flight and pays the segments of the map one by one.
-        List<Flight>? flights = first >= 0 ? Flights(path, brakeId, ladderFor) : null;
-        summary.AerobrakeApplied = brakeId != null && (flights == null || flights.Exists(f => f.Aerobraked));
+        // Null for a route that stays at one body.
+        List<Flight>? flights = first >= 0 ? Flights(path, entered, brakeId, ladderFor) : null;
+        summary.AerobrakeApplied = flights != null && flights.Exists(f => f.Aerobraked);
 
         double outbound = 0.0;
         double baseSum = 0.0;
@@ -215,14 +221,6 @@ internal static class RouteAccumulator
 
             if (e.IsStructural)
                 continue;
-            if (e.IsTransfer)
-            {
-                TransferLegs legs = TransferBurns.ComputeLegs(e, ladderFor);
-                AddFlight(summary, new Flight(legs, step.Forward && legs.ArriveBody.Id == brakeId), ref outbound, ref baseSum);
-                ladderReturn += legs.Total;
-                summary.TransferTimeSeconds += legs.TransferTimeSeconds;
-                continue;
-            }
 
             // The flight leaves from the orbit the route starts in, and its arrival burn already
             // ends in low orbit.
@@ -244,17 +242,23 @@ internal static class RouteAccumulator
         summary.OutboundDv = outbound;
         if (flights != null)
         {
-            // The links of a cruise around a star carry no figure on the map to compare with.
-            summary.DiffersFromSegments = !SystemGraph.IsHubOnlyBody(path.Origin.Body) && Math.Abs(baseSum - mapSum) >= 1.0;
-            foreach (Flight flight in flights)
-                summary.TransferTimeSeconds += flight.Legs.TransferTimeSeconds;
+            // The link from a star to a planet carries no figure on the map to compare with, so only
+            // the way on from that planet can differ.
+            bool comparable = entered != null ? entered.Id != path.Target.Body.Id : !SystemGraph.IsHubOnlyBody(path.Origin.Body);
+            summary.DiffersFromSegments = comparable && Math.Abs(baseSum - mapSum) >= 1.0;
+            // The time to reach the entered body is unknown, so the rest alone would mislead.
+            if (entered == null)
+            {
+                foreach (Flight flight in flights)
+                    summary.TransferTimeSeconds += flight.Legs.TransferTimeSeconds;
+            }
             if (options.IncludePlaneChange)
                 summary.PlaneChangeDv = PlaneChange(path.Origin.Body, path.Target.Body);
         }
 
         // The return aerobrakes at the origin body, where it arrives back. Eligible when
         // that body has a usable atmosphere and the route actually left it on a transfer.
-        bool returnAeroEligible = flights != null && HasUsableAtmosphere(path.Origin.Body, ladderFor);
+        bool returnAeroEligible = flights != null && entered == null && HasUsableAtmosphere(path.Origin.Body, ladderFor);
         summary.HasReturnAerobrakeOption = returnAeroEligible;
         summary.ReturnAerobrakeBodyId = returnAeroEligible ? path.Origin.Body.Id : null;
         bool returnAero = options.AerobrakingReturn && returnAeroEligible;
@@ -267,7 +271,7 @@ internal static class RouteAccumulator
             double flightReturn = 0.0;
             if (flights != null)
             {
-                TransferLegs back = flights.Count == 1 ? flights[0].Legs : DirectFlight(path, ladderFor).Legs;
+                TransferLegs back = flights.Count == 1 ? flights[0].Legs : DirectFlight(path, entered, ladderFor).Legs;
                 flightReturn = back.ArriveBurn + (returnAero ? 0.0 : back.DepartBurn);
                 plan.AddReturnFlight(back, returnAero);
             }
@@ -279,8 +283,9 @@ internal static class RouteAccumulator
         return summary;
     }
 
-    // One transfer of a route, with its arrival burn zeroed when the air does the braking.
-    private readonly record struct Flight(TransferLegs Legs, bool Aerobraked);
+    // One transfer of a route, with its arrival burn zeroed when the air does the braking. FromEdge
+    // marks one without a departure burn (TransferBurns.FromEdge).
+    private readonly record struct Flight(TransferLegs Legs, bool Aerobraked, bool FromEdge = false);
 
     // Writes the steps of the Mission Planner beside the segments of the route. The way back holds the
     // ladder steps in reverse, with the flight home between them.
@@ -393,13 +398,11 @@ internal static class RouteAccumulator
     }
 
     // The first and the last step between two bodies, (-1, -1) for a route that stays at one body.
-    // A route that starts at a hub without a vessel, or on an open orbit around one, has no orbit to
-    // leave from, so its links stay free.
     private static (int First, int Last) FlightSteps(RoutePath path)
     {
         int first = -1;
         int last = -1;
-        if (path.Origin.Kind == StateKind.Hub || path.Origin.IsOpenCruise || path.Origin.Body.Id == path.Target.Body.Id)
+        if (path.Origin.Body.Id == path.Target.Body.Id)
             return (first, last);
         for (int i = 0; i < path.Steps.Count; i++)
         {
@@ -413,21 +416,36 @@ internal static class RouteAccumulator
         return (first, last);
     }
 
+    // The body a route enters first when it starts at a star or barycenter without a vessel, or on an
+    // open orbit around one. Null when it has an orbit to leave from, which a route to another star
+    // of a multiple system always has: the parking orbit of its own star.
+    private static Astronomical? EnteredBody(RoutePath path)
+    {
+        if (path.Origin.Kind != StateKind.Hub && !path.Origin.IsOpenCruise)
+            return null;
+        Astronomical? entered = null;
+        foreach (RouteStep step in path.Steps)
+        {
+            if (step.Forward && step.Edge.IsStructural)
+                entered = step.Edge.To.Kind == StateKind.Hub ? null : step.Edge.To.Body;
+        }
+        return entered;
+    }
+
     private static bool LeavesFromOwnOrbit(StateNode origin, Edge edge)
     {
         return edge.Kind == SegmentKind.Raise && origin.Kind is StateKind.YouAreHere or StateKind.Stationary;
     }
 
     // The last body with usable air that the route enters from outside, the destination or a planet
-    // on the way to one of its moons. A structural link enters a body only when the route flies along
-    // it (stopsAtLinks).
-    private static string? AerobrakeBody(RoutePath path, bool stopsAtLinks, Func<string, BodyLadder?> ladderFor)
+    // on the way to one of its moons.
+    private static string? AerobrakeBody(RoutePath path, Func<string, BodyLadder?> ladderFor)
     {
         string? id = null;
         foreach (RouteStep step in path.Steps)
         {
             Edge e = step.Edge;
-            if (!step.Forward || !(e.IsTransfer || (stopsAtLinks && e.IsStructural)) || e.To.Kind is StateKind.Hub or StateKind.YouAreHere)
+            if (!step.Forward || !(e.IsTransfer || e.IsStructural) || e.To.Kind is StateKind.Hub or StateKind.YouAreHere)
                 continue;
             if (e.To.Body.Id != e.From.Body.Id && HasUsableAtmosphere(e.To.Body, ladderFor))
                 id = e.To.Body.Id;
@@ -439,32 +457,39 @@ internal static class RouteAccumulator
     // from its low orbit to the destination. The stop is taken only when it is cheaper: at a small
     // planet like Mars the saved capture outweighs it, but climbing out of the low orbit of a gas
     // giant costs far more.
-    private static List<Flight> Flights(RoutePath path, string? aerobrakeId, Func<string, BodyLadder?> ladderFor)
+    private static List<Flight> Flights(RoutePath path, Astronomical? entered, string? aerobrakeId, Func<string, BodyLadder?> ladderFor)
     {
+        Flight direct = DirectFlight(path, entered, ladderFor);
         if (aerobrakeId == null || aerobrakeId == path.Target.Body.Id)
-            return new List<Flight>(1) { DirectFlight(path, ladderFor) with { Aerobraked = aerobrakeId != null } };
+            return new List<Flight>(1) { direct with { Aerobraked = aerobrakeId != null } };
 
-        Flight direct = DirectFlight(path, ladderFor);
         BodyLadder via = LadderOf(aerobrakeId, ladderFor);
         var stop = (Astronomical)via.Body;
         var withStop = new List<Flight>(2)
         {
-            new(TransferBurns.Between(path.Origin.Body, DepartRadius(path.Origin, ladderFor), stop, via.LowOrbitRadius, toEllipse: false, ladderFor), true),
+            FirstFlight(path, entered, stop, via.LowOrbitRadius, toEllipse: false, ladderFor) with { Aerobraked = true },
             new(TransferBurns.Between(stop, via.LowOrbitRadius, path.Target.Body, ArrivalRadius(path, ladderFor), EndsInEllipse(path), ladderFor), false)
         };
         double stopCost = withStop[0].Legs.DepartBurn + withStop[1].Legs.Total;
         return stopCost < direct.Legs.Total ? withStop : new List<Flight>(1) { direct };
     }
 
-    private static Flight DirectFlight(RoutePath path, Func<string, BodyLadder?> ladderFor)
+    private static Flight DirectFlight(RoutePath path, Astronomical? entered, Func<string, BodyLadder?> ladderFor)
     {
-        return new Flight(TransferBurns.Between(path.Origin.Body, DepartRadius(path.Origin, ladderFor),
-            path.Target.Body, ArrivalRadius(path, ladderFor), EndsInEllipse(path), ladderFor), false);
+        return FirstFlight(path, entered, path.Target.Body, ArrivalRadius(path, ladderFor), EndsInEllipse(path), ladderFor);
+    }
+
+    private static Flight FirstFlight(RoutePath path, Astronomical? entered, Astronomical to, double toRadius, bool toEllipse,
+        Func<string, BodyLadder?> ladderFor)
+    {
+        return entered != null
+            ? new Flight(TransferBurns.FromEdge(entered, to, toRadius, toEllipse, ladderFor), false, FromEdge: true)
+            : new Flight(TransferBurns.Between(path.Origin.Body, DepartRadius(path.Origin, ladderFor), to, toRadius, toEllipse, ladderFor), false);
     }
 
     private static double DepartRadius(StateNode origin, Func<string, BodyLadder?> ladderFor)
     {
-        return origin.Kind is StateKind.YouAreHere or StateKind.Stationary && origin.RadiusFromBody > 0.0
+        return origin.Kind is StateKind.YouAreHere or StateKind.Stationary && origin.RadiusFromBody > 0.0 && !origin.IsOpenCruise
             ? origin.RadiusFromBody
             : LadderOf(origin.Body.Id, ladderFor).LowOrbitRadius;
     }
@@ -488,8 +513,11 @@ internal static class RouteAccumulator
         int transferStep = -1, int arrivalStep = -1)
     {
         TransferLegs legs = flight.Legs;
-        AddSegment(summary, ref outbound, ref baseSum, DepartLabel(legs), legs.DepartBurn, SegmentKind.Transfer,
-            legs.IsApproximate, aerobraked: false, legs.TransferTimeSeconds, transferStep);
+        if (!flight.FromEdge)
+        {
+            AddSegment(summary, ref outbound, ref baseSum, DepartLabel(legs), legs.DepartBurn, SegmentKind.Transfer,
+                legs.IsApproximate, aerobraked: false, legs.TransferTimeSeconds, transferStep);
+        }
         AddSegment(summary, ref outbound, ref baseSum, ArriveLabel(legs), legs.ArriveBurn, SegmentKind.Transfer,
             legs.IsApproximate, flight.Aerobraked, step: arrivalStep);
     }

@@ -150,6 +150,29 @@ internal static class TransferBurns
             dv.DepartDv, dv.ArriveDv, dv.TransferTimeSeconds, dv.IsApproximate);
     }
 
+    // The arrival burn at a body for a vessel that enters the sphere of influence of entered with no
+    // excess speed and flies straight to the body, which is entered itself or a moon below it. There
+    // is no departure burn and no transfer time, because where the vessel comes from is not known.
+    public static TransferLegs FromEdge(Astronomical entered, Astronomical to, double toRadius, bool toEllipse,
+        Func<string, BodyLadder?> ladderFor)
+    {
+        var toBody = (IParentBody)to;
+        double excess = DirectTransfer.ExcessAfterEntry((IParentBody)entered, toBody, out bool approximate);
+        double arrive = DeltaVCalculator.OberthBurn(toBody.Mu, toRadius, excess);
+        bool split = false;
+        if (ladderFor(to.Id) is { CanHoldOrbit: true, SoiRadius: double soi })
+        {
+            double circularize = DeltaVCalculator.EscapeToSoi(toBody.Mu, toRadius, soi);
+            // At the entered body the vessel is already on the ellipse that the map circularizes from.
+            if (to.Id == entered.Id)
+                arrive = circularize;
+            split = toEllipse;
+            if (split)
+                arrive = Math.Max(0.0, arrive - circularize);
+        }
+        return new TransferLegs(0.0, entered, false, arrive, to, false, split, 0.0, excess, 0.0, approximate);
+    }
+
     private static double OberthOrRaw(BodyLadder? ladder, double vInf)
     {
         if (ladder == null || !(ladder.LowOrbitRadius > 0.0))

@@ -2215,14 +2215,15 @@ internal sealed class MapWindow : ImGuiWindow
         _stateCheckedAt = Stopwatch.GetTimestamp();
         // A vessel that left for another body keeps the map as it is (_reevaluateRoot), and so does
         // one on its way up or down, until it is in orbit or on the ground.
-        if (ClassifyAt(root) is not { } now
+        if (ClassifyAt(root, previous: null) is not { } now
             || (!root.IsHubOnly && StateClassifier.IsSuborbital(Program.ControlledVehicle!, root.Ladder)))
             return false;
         return _builtState is not { } built || built.IsOutdated(in now, StateRadiusTolerance);
     }
 
     // The state of the controlled vessel on the ladder of root, null when it is not at that body.
-    private static ClassifiedState? ClassifyAt(PhysicalNode root)
+    // previous is the state the map shows for the same vessel there, which a climb or a fall keeps.
+    private static ClassifiedState? ClassifyAt(PhysicalNode root, ClassifiedState? previous)
     {
         Vehicle? vehicle = Program.ControlledVehicle;
         if (vehicle == null || TryGetEgoParentId() != root.Id)
@@ -2231,7 +2232,7 @@ internal sealed class MapWindow : ImGuiWindow
         {
             return root.IsHubOnly
                 ? StateClassifier.ClassifyCruise(vehicle)
-                : StateClassifier.Classify(vehicle, root.Ladder);
+                : StateClassifier.ClassifyForMap(vehicle, root.Ladder, previous);
         }
         catch (Exception ex)
         {
@@ -2410,8 +2411,9 @@ internal sealed class MapWindow : ImGuiWindow
             _clockSideOverride = null;
         }
 
+        bool sameStart = node.Id == _currentRootId && ReferenceEquals(_builtForVehicle, Program.ControlledVehicle);
         _builtForVehicle = Program.ControlledVehicle;
-        ClassifiedState? egoState = ClassifyAt(node);
+        ClassifiedState? egoState = ClassifyAt(node, sameStart ? _builtState : null);
         _builtState = egoState;
 
         // Clear the oversized flag up front so only the oversized branch below can raise it; if
